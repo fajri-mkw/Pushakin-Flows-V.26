@@ -848,28 +848,96 @@ grid_p3.setStyle(TableStyle([
     ('BACKGROUND', (0,0), (-1,-1), WHITE),
 ]))
 story.append(grid_p3)
-story.append(Spacer(1, 2*mm))
+story.append(Spacer(1, 3*mm))
 
-# Closing bar
+# Closing bar + Developer card (combined)
+# Left side: developer card (avatar circle with initials + name + role)
+# Right side: kesimpulan text
+
+# Avatar circle with initials "F" (Fajrianor)
+class AvatarCircle(Flowable):
+    """A circular avatar with initials, drawn on canvas."""
+    def __init__(self, initials='F', size=16*mm, bg=AMBER, fg=WHITE):
+        super().__init__()
+        self.initials = initials
+        self.size = size
+        self.bg = bg
+        self.fg = fg
+        self.width = size
+        self.height = size
+    def draw(self):
+        c = self.canv
+        c.setFillColor(self.bg)
+        c.setStrokeColor(WHITE)
+        c.setLineWidth(1.5)
+        c.circle(self.size/2, self.size/2, self.size/2, fill=1, stroke=1)
+        c.setFillColor(self.fg)
+        c.setFont('Body-Bold', 16)
+        # Center text baseline — fontSize 16 ≈ 11pt above baseline
+        c.drawCentredString(self.size/2, self.size/2 - 5.5, self.initials)
+
+avatar = AvatarCircle(initials='F', size=16*mm, bg=AMBER, fg=WHITE)
+
+dev_name_style = ParagraphStyle('DevName', fontName='Body-Bold', fontSize=11,
+    leading=13, textColor=WHITE, alignment=TA_LEFT, spaceAfter=0)
+dev_role_style = ParagraphStyle('DevRole', fontName='Body', fontSize=8.5,
+    leading=10.5, textColor=HexColor('#FCE7C3'), alignment=TA_LEFT, spaceAfter=0)
+dev_label_style = ParagraphStyle('DevLabel', fontName='Body-Bold', fontSize=7.5,
+    leading=9.5, textColor=AMBER, alignment=TA_LEFT, spaceAfter=1)
+
+dev_info = Table([
+    [Paragraph('PENGEMBANG', dev_label_style)],
+    [Paragraph('Fajrianor', dev_name_style)],
+    [Paragraph('Koordinator Humas &amp; Keterbukaan Informasi', dev_role_style)],
+    [Paragraph('UIN Antasari Banjarmasin 2026', dev_role_style)],
+], colWidths=[55*mm])
+dev_info.setStyle(TableStyle([
+    ('LEFTPADDING', (0,0), (-1,-1), 0),
+    ('RIGHTPADDING', (0,0), (-1,-1), 0),
+    ('TOPPADDING', (0,0), (-1,-1), 1),
+    ('BOTTOMPADDING', (0,0), (-1,-1), 1),
+    ('VALIGN', (0,0), (-1,-1), 'TOP'),
+]))
+
+dev_card = Table([[avatar, dev_info]],
+    colWidths=[18*mm, 55*mm])
+dev_card.setStyle(TableStyle([
+    ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+    ('LEFTPADDING', (0,0), (-1,-1), 0),
+    ('RIGHTPADDING', (0,0), (-1,-1), 4),
+    ('TOPPADDING', (0,0), (-1,-1), 0),
+    ('BOTTOMPADDING', (0,0), (-1,-1), 0),
+]))
+
+# Conclusion text (right side)
 closing_text = (
-    '<b>Kesimpulan:</b> Pushakin Flows mengubah kerja humas yang awalnya manual, '
-    'tersebar, dan sulit dilacak menjadi alur digital 5-tahap yang terstruktur, '
-    'transparan, dan dapat diaudit. Dengan 12+ modul terintegrasi, sistem ini '
-    'meningkatkan efisiensi tim produksi kehumasan secara signifikan.'
+    '<b>Kesimpulan:</b> Pushakin Flows mengubah kerja humas yang awalnya '
+    'manual, tersebar, dan sulit dilacak menjadi alur digital 5-tahap yang '
+    'terstruktur, transparan, dan dapat diaudit. Dengan 12+ modul '
+    'terintegrasi, sistem ini meningkatkan efisiensi tim produksi '
+    'kehumasan secara signifikan.'
 )
-close_tbl = Table([[Paragraph(closing_text,
-    ParagraphStyle('Close', fontName='Body', fontSize=8.5, leading=11,
-        textColor=WHITE, alignment=TA_JUSTIFY))]],
-    colWidths=[CONTENT_W])
-close_tbl.setStyle(TableStyle([
+conclusion_para = Paragraph(closing_text,
+    ParagraphStyle('Close', fontName='Body', fontSize=8.5, leading=11.5,
+        textColor=WHITE, alignment=TA_JUSTIFY))
+
+# Combine into one combined bar (2 columns: dev card | conclusion)
+combined_bar = Table(
+    [[dev_card, conclusion_para]],
+    colWidths=[75*mm, CONTENT_W - 75*mm - 4*mm]
+)
+combined_bar.setStyle(TableStyle([
     ('BACKGROUND', (0,0), (-1,-1), VIOLET),
     ('LEFTPADDING', (0,0), (-1,-1), 6),
     ('RIGHTPADDING', (0,0), (-1,-1), 6),
-    ('TOPPADDING', (0,0), (-1,-1), 5),
-    ('BOTTOMPADDING', (0,0), (-1,-1), 5),
+    ('TOPPADDING', (0,0), (-1,-1), 7),
+    ('BOTTOMPADDING', (0,0), (-1,-1), 7),
     ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+    ('ALIGN', (0,0), (-1,-1), 'LEFT'),
+    # Subtle separator line between dev card and conclusion
+    ('LINEAFTER', (0,0), (0,0), 0.5, HexColor('#A78BFA')),
 ]))
-story.append(close_tbl)
+story.append(combined_bar)
 
 # ---------------------------------------------------------------------------
 # Build
