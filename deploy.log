@@ -64,3 +64,58 @@ VERIFIKASI E2E PRODUCTION (Agent Browser):
   Bukti screenshot: verify-pilihan-slots-prod.png (panel slot),
   verify-pilihan-modal-prod.png (modal), verify-pilihan-6of6-prod.png
   (penuh 6/6).
+
+================================================================
+DEPLOY v-2e2e5ca0 — fix(drive): link Drive tak bisa dibuka
+(2026-12-13)
+
+MASALAH USER: link Drive hasil upload photographer tidak bisa diakses
+— bahkan oleh Super Admin maupun akun petugas itu sendiri
+("Can't access item — switch to an account with access").
+
+DIAGNOSA (scripts/diag/*.py, token CF via env var — tidak di-commit):
+- Shared Drive "Pushakin-Flows26": restrictions.driveMembersOnly = TRUE
+  ("hanya anggota Shared Drive yang dapat mengakses item").
+- Anggota drive hanya 2: organizer dokhum2026@uin-antasari.ac.id +
+  Service Account. Izin "anyone-with-link" yang ada di folder/file
+  TIDAK efektif selama restriksi aktif (anon access → halaman login).
+- Service Account = outside-domain member → tidak boleh mengubah
+  restriksi (outsideDomainMemberCannotChangeTeamDriveRestrictions).
+- Domain-wide delegation ke dokhum2026 → unauthorized_client
+  (DWD belum dikonfigurasi utk SA ini). Jadi tidak ada cara
+  programatik — hanya pengelola drive (manusia) yang bisa mematikan
+  pengaturan tsb di Google Drive.
+
+FIX DI SISI APLIKASI (pratinjau/unduh via proxy SA — tanpa akses Google):
+- GET /api/drive/health — laporan restriksi drive (driveMembersOnly)
+- GET /api/drive/file-content?id — proxy bytes file (inline/download,
+  guard 64 MB)
+- POST /api/drive/delete-file — hapus file via aplikasi (bebaskan slot
+  PILIHAN; petugas non-anggota tidak bisa buka Drive utk hapus manual)
+- Settings: banner merah "Link Google Drive tidak bisa dibuka pengguna
+  lain" + 4 langkah perbaikan utk pengelola drive + tombol Periksa ulang
+- Kartu tugas selesai: "Lihat di aplikasi — isi folder" (FolderProofPreview)
+  menampilkan foto/foto-foto via proxy
+- DriveFolderEmbed: slot PILIHAN = thumbnail foto asli + tombol hapus
+  per slot; daftar file = eye (lihat) + download (unduh) via aplikasi
+
+VERIFIKASI E2E (dev, data uji lokal + Drive produksi):
+- /api/drive/health → driveMembersOnly:true, linksAccessible:false ✓
+- /api/drive/folder-files (PILIHAN) → 6 foto ✓
+- /api/drive/file-content → JPEG 3.9MB 1968x3499 ✓ (dev + PRODUCTION)
+- Kartu tugas selesai → tombol "Lihat di aplikasi" → 6 foto tampil ✓
+- Settings → banner + instruksi + tombol periksa ulang ✓
+- Slot grid PILIHAN (login sbg petugas) → 6/6 thumbnail + tombol X ✓
+- tsc --noEmit: 98 error (baseline, tidak ada error baru) ✓
+
+PRODUCTION: https://app.pushakin-flows.workers.dev
+- /api/drive/health → 200 driveMembersOnly:true ✓
+- /api/drive/file-content → 200 image/jpeg 3.9MB ✓
+- Halaman login render normal ✓
+- v-2e2e5ca0-9c14-48fa-9452-a87e3c9e45d8
+
+TUNGGU DARI PENGELOLA DRIVE (manusia, ±1 menit, sekali saja):
+Login Google Drive (akun pengelola) → Shared drives → Pushakin-Flows26
+→ klik nama drive → Pengaturan → matikan "Hanya anggota drive bersama
+yang dapat mengakses item di drive ini". Setelah itu SEMUA link lama
+langsung bisa dibuka semua akun tanpa perubahan kode.
