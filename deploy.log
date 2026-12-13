@@ -1,47 +1,66 @@
-=== DEPLOY: fix "error 500 di tempat upload Google Drive" ===
-Version ID: 2a38be5e-d61a-407e-832c-268446368dfe
+=== DEPLOY: folder PILIHAN — foto terbaik untuk berita, maks 6 slot ===
+Version ID: 59bde62d-0c5c-4f5f-bc83-7d7ee7a0771a
 URL: https://app.pushakin-flows.workers.dev
 Date: 2026-12-13 (local time)
 
-USER REPORT:
-  "Di halaman upload tugas, terlihat error 500 di tempat upload Google
-  Drive, kenapa demikian?" (screenshot: iframe "Pratinjau Folder Google
-  Drive" menampilkan halaman error Google "500. That's an error.")
+USER REQUEST:
+  Tambah folder ketiga PILIHAN (untuk berita): editor kesulitan memilah
+  foto terbaik di antara ratusan foto di UMUM/PRIVATE. PILIHAN = pilihan
+  foto terbaik untuk berita, BATAS KERAS maksimal 6 foto. Di halaman
+  tugas, area upload PILIHAN hanya menampilkan 6 slot upload. Petugas
+  tahap 1 kini memilih 3 folder: PILIHAN (maks 6 foto), UMUM (galeri
+  LIHUM), PRIVATE (rahasia Pushakin).
 
-ROOT CAUSE (bukan aplikasi kita — Google):
-  Panel "Pratinjau Folder Google Drive" memakai iframe ke endpoint
-  Google yang sudah usang:
-    https://drive.google.com/embeddedfolderview?folderId=...#list
-  Google kini MENGEMBALIKAN HTTP 500 dari endpoint itu sendiri
-  (diverifikasi via curl: embeddedfolderview → 500, format id= lama → 401).
-  Google mendeprekasi/memutus endpoint embed tersebut — semua aplikasi
-  yang masih memakainya kini menampilkan halaman "500 broken robot"
-  Google di dalam iframe-nya. Daftar file via Drive API tetap normal.
+IMPLEMENTASI (commit 66008e5):
+  Struktur folder:
+    - create-user-subfolders & drive-worker-folders: division PILIHAN
+      (warna amber) dibuat di subfolder petugas galeri (Photographer,
+      Videographer, Content Creator, Audio) — TANPA subfolder output;
+      foto diupload LANGSUNG ke folder PILIHAN (maks 6).
+    - Retrofit idempotent: proyek berjalan (subfolder sudah ada,
+      belum ada PILIHAN) otomatis dapat folder PILIHAN via
+      add-task / reassign-task / repair-task-folders / Buat Ulang
+      Folder Drive — tanpa membuat ulang struktur lain.
+  Validasi server (batas keras — klien tak bisa bypass):
+    - /api/drive/upload-url menolak file ke-7 (400: "Batas maksimal
+      6 foto di folder PILIHAN sudah tercapai") dan file non-foto
+      (400: "hanya menerima file foto") SEBELUM sesi resumable
+      dibuat. Divalidasi ulang di sisi chunked-upload.
+  UI (drive-folder-embed.tsx + project-detail-view):
+    - Grid 6 SLOT (3 kolom mobile / 6 kolom desktop): slot terisi =
+      foto (klik = buka di Drive); slot kosong = placeholder dashed.
+    - Badge "x/6 foto terpilih"; drop zone modal mati saat penuh
+      (diganti panel "hapus salah satu foto di Drive"); file input
+      accept="image/*" + filter klien file non-foto.
+    - getUploadFolders SELALU menampilkan folder PILIHAN di urutan
+      pertama (di depan UMUM/PRIVATE output), plus maxFiles=6 +
+      onlyImages diteruskan ke komponen.
 
-FIX (commit ini):
-  drive-folder-embed.tsx — ganti iframe Google yang mati dengan
-  PRATINJAU FOLDER NATIVE dalam aplikasi:
-    - Daftar semua file (max 100, urut modifiedTime desc) dari
-      /api/drive/folder-files — data live Drive yang sama dengan
-      badge "N file terdeteksi" — nol dependensi ke infrastruktur
-      embed Google.
-    - Ikon per jenis file, ukuran, waktu; link "Buka file di Drive"
-      per item; link "Buka folder asli" di header panel.
-    - State loading / error (+ Coba lagi) / kosong ("Belum ada file
-      di folder ini") — sebelumnya area kosong/iframe rusak.
-    - Seksi "File Terbaru di Folder" (top-5) digabung ke panel
-      pratinjau (menghilangkan duplikasi); max-h-96 scrollable.
-  project-detail-view.tsx — komentar usang soal iframe diperbarui.
+  PROYEK BERJALAN (struktur baru, retrofit via repair-task-folders
+  — hanya petugas dengan tugas T1 pending; proyek legacy top-level
+  PUBLIC/PRIVATE tetap flat sesuai desain):
+    - PRJ-391368 (Haul Guru Sekumpul)   — Achmad Magfur
+    - PRJ-447517 (Orientasi Dirjen)     — Achmad Magfur
+    - PRJ-584955 (DWP UIN Antasari)     — petugas pending
+    - PRJ-862427 (Bimtek SISTER)        — petugas pending
+  Proyek baru otomatis mendapat PILIHAN saat inisiasi.
 
-VERIFICATION (production, login sebagai user terkait PRJ-391368):
-  - iframe count di DOM = 0 (embed Google yang error sudah hilang)
-  - UMUM/Foto — Achmad: daftar file native menampilkan
-    "121226 - Haul Guru Sekumpul.docx · 17.3 KB · 12 Des, 22.24"
-    (persis file di screenshot user)
-  - PRIVATE/Foto — Achmad: empty state "Belum ada file di folder ini"
-  - Console browser: tidak ada error
-  - Screenshot: verify-drive-preview-fixed.png
-  - Verifikasi login dilakukan dengan password sementara yang
-    di-hash-ulang lalu hash asli user direstore kembali byte-per-byte
-    (dipastikan: RESTORED == ORIGINAL True; password sementara sudah
-    ditolak HTTP 401).
+VERIFIKASI E2E PRODUCTION (Agent Browser):
+  1. Login sebagai Achmad Magfur (hash password diganti sementara di
+     D1 lalu di-restore byte-per-byte — dipastikan identik + password
+     sementara ditolak 401).
+  2. Halaman tugas PRJ-391368: panel "PILIHAN — Achmad" tampil
+     PERTAMA dengan 6 slot; badge 0/6; UMUM/Foto & PRIVATE/Foto tetap
+     normal (tidak ada regresi).
+  3. Upload golden-path: 6 PNG uji diupload via API aplikasi
+     (maxFiles=6, onlyImages=true) — semua sukses; file ke-7 DITOLAK
+     400 "tercapai"; file .txt DITOLAK 400 "bukan gambar".
+  4. UI live: badge 6/6, keenam slot terisi nama file, notice "Semua
+     slot terisi...", drop zone modal berganti panel batas.
+  5. Pembersihan: 6 file uji di-trash via Drive API (invisible di
+     aplikasi, filter trashed=false); UI kembali 0/6 + 6 slot kosong.
+  6. Keempat folder PILIHAN proyek lain diverifikasi via API (kosong,
+     link Drive asli valid).
+  Bukti screenshot: verify-pilihan-slots-prod.png (panel slot),
+  verify-pilihan-modal-prod.png (modal), verify-pilihan-6of6-prod.png
+  (penuh 6/6).
