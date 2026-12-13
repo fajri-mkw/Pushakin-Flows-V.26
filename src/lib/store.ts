@@ -442,7 +442,7 @@ export const FOLDER_OPTIONS = [
     id: 'raw',
     title: '1. FOLDER',
     name: 'PRODUKSI (Berkas Mentah)',
-    desc: 'Untuk upload mentahan: Reporter, Photographer, Videographer, Content Creator, Audio, Desain Grafis. Petugas Photographer, Videographer, Content Creator, dan Audio otomatis mendapat subfolder berisi pembagian UMUM (isi galeri LIHUM) dan PRIVATE (rahasia) dengan folder output di dalamnya. Reporter & Graphic Designer mendapat subfolder biasa — folder output langsung di dalamnya, TANPA pembagian UMUM/PRIVATE karena tugasnya tidak akan dibagikan.',
+    desc: 'Untuk upload mentahan: Reporter, Photographer, Videographer, Content Creator, Audio, Desain Grafis. Petugas Photographer, Videographer, Content Creator, dan Audio otomatis mendapat subfolder berisi pembagian PILIHAN (maks 6 foto terbaik untuk berita), UMUM (isi galeri LIHUM), dan PRIVATE (rahasia) — PILIHAN & UMUM/PRIVATE berisi folder output. Reporter & Graphic Designer mendapat subfolder biasa — folder output langsung di dalamnya, TANPA pembagian karena tugasnya tidak akan dibagikan.',
     color: 'text-stone-600',
     bg: 'bg-stone-100',
     border: 'border-stone-200',
@@ -467,22 +467,38 @@ export const FOLDER_OPTIONS = [
   { id: 'lainnya', title: '4. FOLDER', name: 'Additional Asset (Tambahan Foto/Footage)', desc: 'Folder kustom tambahan selain file kebutuhan output utama.', color: 'text-purple-600', bg: 'bg-purple-50', border: 'border-purple-200', hidden: true },
 ]
 
-// Division folder suffixes for the merged UMUM/PRIVATE structure inside
+// Division folder suffixes for the merged UMUM/PRIVATE/PILIHAN structure inside
 // PRODUKSI user subfolders. Logical folder IDs:
-//   raw-{role}-{userId}-umum            → UMUM division
-//   raw-{role}-{userId}-private         → PRIVATE division
+//   raw-{role}-{userId}-umum            → UMUM division (isi galeri LIHUM)
+//   raw-{role}-{userId}-private         → PRIVATE division (rahasia Pushakin)
+//   raw-{role}-{userId}-pilihan         → PILIHAN division (foto pilihan utk
+//                                         berita — MAKS 6 FOTO, divalidasi di
+//                                         server saat upload)
 //   raw-{role}-{userId}-{div}-output-{i} → output folder inside a division
-export const DRIVE_DIVISIONS = ['umum', 'private'] as const
+// PILIHAN TIDAK punya folder output di dalamnya — foto diupload LANGSUNG ke
+// folder PILIHAN (maks 6) sehingga editor tinggal membuka satu folder kecil
+// berisi foto terpilih petugas, tidak perlu memilah ratusan foto mentahan.
+export const DRIVE_DIVISIONS = ['umum', 'private', 'pilihan'] as const
 export type DriveDivision = (typeof DRIVE_DIVISIONS)[number]
 
-/** Detect a division folder ID ('raw-...-umum' / 'raw-...-private'). */
-export function isDivisionFolderId(folderId: string): boolean {
-  return /^raw-.+-(umum|private)$/.test(folderId)
+/** Nama tampilan division (UMUM / PRIVATE / PILIHAN). */
+export const DIVISION_DISPLAY_NAMES: Record<DriveDivision, string> = {
+  umum: 'UMUM',
+  private: 'PRIVATE',
+  pilihan: 'PILIHAN',
 }
 
-/** Extract the division ('umum' | 'private') from a division folder/output ID. */
+/** Batas maksimal file di folder PILIHAN (divalidasi server-side juga). */
+export const PILIHAN_MAX_FILES = 6
+
+/** Detect a division folder ID ('raw-...-umum' / 'raw-...-private' / 'raw-...-pilihan'). */
+export function isDivisionFolderId(folderId: string): boolean {
+  return /^raw-.+-(umum|private|pilihan)$/.test(folderId)
+}
+
+/** Extract the division ('umum' | 'private' | 'pilihan') from a division folder/output ID. */
 export function getDivisionFromFolderId(folderId: string): DriveDivision | null {
-  const m = folderId.match(/-(umum|private)(?:-output-\d+)?$/)
+  const m = folderId.match(/-(umum|private|pilihan)(?:-output-\d+)?$/)
   return m ? (m[1] as DriveDivision) : null
 }
 

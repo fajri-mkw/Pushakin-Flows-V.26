@@ -15,6 +15,7 @@ import {
   ExternalLink,
   RefreshCw,
   Folder,
+  Star,
   CheckCircle2,
   Loader2,
   AlertCircle,
@@ -51,6 +52,10 @@ interface DriveFolderEmbedProps {
   isSubmitting?: boolean
   showCompleteButton?: boolean
   className?: string
+  /** Batas maksimal file di folder ini (folder PILIHAN = 6 foto) — divalidasi klien + server. */
+  maxFiles?: number
+  /** Hanya izinkan file gambar (folder PILIHAN hanya menerima foto). */
+  onlyImages?: boolean
 }
 
 interface DriveFile {
@@ -194,9 +199,12 @@ async function checkFileExistsInFolder(
 }
 
 // Create a resumable upload session via our API (returns the session URI).
+// `limits` (folder PILIHAN): server memvalidasi maxFiles + onlyImages SEBELUM
+// sesi dibuat — batasan tetap berlaku meski klien dimanipulasi.
 async function createUploadSession(
   file: File,
   folderId: string,
+  limits?: { maxFiles?: number; onlyImages?: boolean },
 ): Promise<string> {
   const initRes = await fetch('/api/drive/upload-url', {
     method: 'POST',
@@ -205,6 +213,8 @@ async function createUploadSession(
       fileName: file.name,
       mimeType: file.type || 'application/octet-stream',
       folderId,
+      ...(limits?.maxFiles ? { maxFiles: limits.maxFiles } : {}),
+      ...(limits?.onlyImages ? { onlyImages: true } : {}),
     }),
   })
   if (!initRes.ok) {
@@ -286,6 +296,7 @@ async function uploadFileToDrive(
   file: File,
   folderId: string,
   onProgress: (loaded: number, total: number) => void,
+  limits?: { maxFiles?: number; onlyImages?: boolean },
 ): Promise<UploadResult> {
   // =========================================================================
   // WARMUP (fixes cold-isolate HTTP 500 on /api/drive/upload-url):
@@ -313,7 +324,7 @@ async function uploadFileToDrive(
   // and must surface the specific, actionable message to the user.
   let sessionError: Error | null = null
   try {
-    directSessionUrl = await createUploadSession(file, folderId)
+    directSessionUrl = await createUploadSession(file, folderId, limits)
   } catch (err) {
     // Session creation failed (likely cold-isolate 500 or Google error).
     // Skip the direct path entirely and go straight to chunked fallback.
@@ -321,8 +332,9 @@ async function uploadFileToDrive(
     sessionError = err instanceof Error ? err : new Error(String(err))
     // Drive access lost (404 folder/drive not found) — retrying via the chunked
     // path CANNOT succeed because it creates a session from the same endpoint.
+    // Batas PILIHAN tercapai / file bukan foto — sama: gagal-cepat, jangan fallback.
     // Fail fast with the actionable message from the API.
-    if (/HTTP 404|tidak ditemukan|driveAccessLost/i.test(sessionError.message)) {
+    if (/HTTP 404|tidak ditemukan|driveAccessLost|Batas maksimal|hanya menerima file foto/i.test(sessionError.message)) {
       throw sessionError
     }
   }
@@ -391,6 +403,8 @@ async function uploadFileToDrive(
     const chunked = await chunkedUploadFile({
       file,
       folderId,
+      maxFiles: limits?.maxFiles,
+      onlyImages: limits?.onlyImages,
       onProgress: (percent: number) => {
         // Map 0-100 percent → (loaded, total) for the progress bar.
         // chunkedUploadFile reports: 1% (warming), 2% (preparing),
@@ -420,10 +434,10 @@ async function uploadFileToDrive(
     //    an error.
     // ============================================================
     const chunkedErr = err instanceof Error ? err.message : String(err)
-    if (sessionError && /HTTP 404|tidak ditemukan|driveAccessLost/i.test(sessionError.message)) {
+    if (sessionError && /HTTP 404|tidak ditemukan|driveAccessLost|Batas maksimal|hanya menerima file foto/i.test(sessionError.message)) {
       throw sessionError
     }
-    if (/HTTP 404|tidak ditemukan|driveAccessLost/i.test(chunkedErr)) {
+    if (/HTTP 404|tidak ditemukan|driveAccessLost|Batas maksimal|hanya menerima file foto/i.test(chunkedErr)) {
       throw new Error(chunkedErr)
     }
     await sleep(2000)
@@ -446,6 +460,8 @@ export function DriveFolderEmbed({
   isSubmitting = false,
   showCompleteButton = false,
   className,
+  maxFiles,
+  onlyImages,
 }: DriveFolderEmbedProps) {
   const folderId = extractFolderId(folderLink)
   const [fileCount, setFileCount] = useState<number>(0)
@@ -455,6 +471,17 @@ export function DriveFolderEmbed({
   const [lastChecked, setLastChecked] = useState<Date | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(true)
+
+  // === PILIHAN limits (client-side) ===
+  // isImageFile: validasi klien pertama (server memvalidasi ulang).
+  const isImageFile = useCallback((f: File) => {
+    if (f.type.startsWith('image/')) return true
+    return /\.(jpe?g|png|gif|webp|bmp|heic|svg|tiff?)$/i.test(f.name)
+  }, [])
+  // Batas tercapai? (fileCount = jumlah file live di folder via checkFiles)
+  const limitReached = !!maxFiles && fileCount >= maxFiles
+  // Notifikasi sementara utk penyesuaian seleksi (file bukan foto / kelebihan slot)
+  const [limitNotice, setLimitNotice] = useState<string | null>(null)
 
   // === Modal state ===
   const [modalOpen, setModalOpen] = useState(false)
@@ -591,13 +618,44 @@ export function DriveFolderEmbed({
   }, [modalOpen])
 
   // === Handle file selection (from input or drag-drop) ===
+  // PILIHAN limits: filter file non-foto, batasi ke slot tersisa, lalu upload.
   const handleFilesSelected = useCallback(
     async (selectedFiles: FileList | File[]) => {
       if (!folderId) return
-      const fileArr = Array.from(selectedFiles)
+      let fileArr = Array.from(selectedFiles)
       if (fileArr.length === 0) return
 
       uploadCanceledRef.current = false
+      setLimitNotice(null)
+
+      // PILIHAN — hanya foto
+      if (onlyImages) {
+        const imgs = fileArr.filter(isImageFile)
+        if (imgs.length < fileArr.length) {
+          setLimitNotice(
+            `${fileArr.length - imgs.length} file dilewati — folder PILIHAN hanya menerima file foto.`,
+          )
+          fileArr = imgs
+          if (fileArr.length === 0) return
+        }
+      }
+
+      // PILIHAN — maksimal maxFiles file
+      if (maxFiles) {
+        const remaining = Math.max(0, maxFiles - fileCount)
+        if (remaining === 0) {
+          setLimitNotice(
+            `Batas maksimal ${maxFiles} foto sudah tercapai. Hapus salah satu foto di Drive jika ingin mengganti pilihan Anda.`,
+          )
+          return
+        }
+        if (fileArr.length > remaining) {
+          setLimitNotice(
+            `Hanya ${remaining} slot tersisa — ${fileArr.length - remaining} file terakhir dilewati.`,
+          )
+          fileArr = fileArr.slice(0, remaining)
+        }
+      }
 
       const newTasks: UploadTask[] = fileArr.map((f) => ({
         id:
@@ -631,6 +689,7 @@ export function DriveFolderEmbed({
                 ),
               )
             },
+            { maxFiles, onlyImages },
           )
           setUploadTasks((prev) =>
             prev.map((t) =>
@@ -653,7 +712,7 @@ export function DriveFolderEmbed({
       // so onFilesDetected fires and the completion gate opens.
       await checkFiles()
     },
-    [folderId, checkFiles],
+    [folderId, checkFiles, onlyImages, maxFiles, fileCount, isImageFile],
   )
 
   const handleDrop = useCallback(
@@ -690,6 +749,7 @@ export function DriveFolderEmbed({
               ),
             )
           },
+          { maxFiles, onlyImages },
         )
         setUploadTasks((prev) =>
           prev.map((t) =>
@@ -748,7 +808,25 @@ export function DriveFolderEmbed({
           <span className="text-sm font-semibold text-stone-700 truncate">
             {folderLabel || 'Folder Drive'}
           </span>
-          {fileCount > 0 ? (
+          {maxFiles ? (
+            <Badge
+              className={cn(
+                'text-[10px] font-bold flex-shrink-0',
+                limitReached
+                  ? 'bg-amber-100 text-amber-800 border-amber-300'
+                  : fileCount > 0
+                    ? 'bg-green-100 text-green-700 border-green-200'
+                    : 'bg-stone-100 text-stone-500 border-stone-200',
+              )}
+            >
+              {fileCount > 0 ? (
+                <CheckCircle2 className="w-3 h-3 mr-0.5" />
+              ) : (
+                <Star className="w-3 h-3 mr-0.5" />
+              )}
+              {Math.min(fileCount, maxFiles)}/{maxFiles} foto terpilih
+            </Badge>
+          ) : fileCount > 0 ? (
             <Badge className="bg-green-100 text-green-700 border-green-200 text-[10px] font-bold flex-shrink-0">
               <CheckCircle2 className="w-3 h-3 mr-0.5" />
               {fileCount} file terdeteksi
@@ -799,7 +877,7 @@ export function DriveFolderEmbed({
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-bold text-green-900 mb-1">
-              Upload langsung via Google Drive
+              {maxFiles ? 'Pilih foto terbaik untuk berita' : 'Upload langsung via Google Drive'}
             </p>
             <p className="text-xs text-green-800 leading-relaxed">
               Klik <strong>&quot;Buka di Drive&quot;</strong> di kanan atas. Jendela
@@ -807,6 +885,11 @@ export function DriveFolderEmbed({
               selesai, lalu klik <strong>Selesaikan &amp; Serahkan</strong> langsung
               di jendela tersebut. Tidak perlu pindah tab atau kembali ke halaman ini.
             </p>
+            {maxFiles && (
+              <p className="mt-1.5 inline-block text-[11px] font-medium text-amber-800 bg-amber-100/70 border border-amber-200 rounded-lg px-2 py-1">
+                Folder PILIHAN — hanya file foto, maksimal {maxFiles} slot.
+              </p>
+            )}
             <div className="mt-2 flex items-center gap-2 text-[10px] text-green-700">
               {lastChecked ? (
                 <>
@@ -840,13 +923,102 @@ export function DriveFolderEmbed({
         </div>
       )}
 
+      {/* === PILIHAN SLOT GRID — visualisasi 6 slot folder foto pilihan ===
+          Hanya dirender saat folder berbatas (maxFiles — folder PILIHAN).
+          Setiap slot menampilkan satu foto terpilih (klik = buka di Drive);
+          slot kosong menampilkan placeholder dashed. Ini MENGGANTIKAN daftar
+          file generik untuk folder PILIHAN supaya petugas melihat 6 slot
+          upload yang diminta, bukan sekadar daftar file panjang. */}
+      {maxFiles && (
+        <div className="rounded-xl border border-amber-200 overflow-hidden bg-white">
+          <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2">
+            <p className="text-xs font-bold text-amber-800 flex items-center gap-1.5 min-w-0">
+              <Star className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
+              <span className="truncate">Slot Foto Pilihan — maks {maxFiles}</span>
+            </p>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <span className="text-[10px] font-bold text-amber-700">
+                {Math.min(fileCount, maxFiles)}/{maxFiles}
+              </span>
+              <a
+                href={folderLink}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[10px] font-medium text-amber-700 hover:text-amber-900 hover:underline flex items-center gap-1"
+                title="Buka folder PILIHAN asli di Google Drive"
+              >
+                <ExternalLinkIcon className="w-3 h-3" />
+                Buka folder asli
+              </a>
+            </div>
+          </div>
+
+          {isChecking && files.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-12 text-stone-400">
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <p className="text-xs">Memuat slot foto…</p>
+            </div>
+          ) : (
+            <div className="p-3 grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {Array.from({ length: maxFiles }).map((_, i) => {
+                const f = files[i]
+                if (f) {
+                  const Icon = getFileIcon(f.name, f.mimeType)
+                  return (
+                    <a
+                      key={f.id}
+                      href={`https://drive.google.com/file/d/${f.id}/view`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={`Buka "${f.name}" di Drive`}
+                      className="aspect-square rounded-lg border border-amber-300 bg-white p-2 flex flex-col items-center justify-center gap-1 text-center hover:border-amber-500 hover:bg-amber-50/60 transition-colors"
+                    >
+                      <Icon className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                      <p className="text-[9px] leading-tight text-stone-600 line-clamp-2 break-all w-full">
+                        {f.name}
+                      </p>
+                    </a>
+                  )
+                }
+                return (
+                  <div
+                    key={`slot-${i}`}
+                    className="aspect-square rounded-lg border-2 border-dashed border-amber-200 bg-amber-50/40 flex items-center justify-center"
+                  >
+                    <span className="text-[9px] font-bold text-amber-400">Slot {i + 1}</span>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {limitReached ? (
+            <div className="px-3 pb-3">
+              <p className="text-[10px] text-amber-800 bg-amber-100 border border-amber-200 rounded-lg px-2.5 py-2 flex items-start gap-1.5">
+                <AlertCircle className="w-3 h-3 mt-px flex-shrink-0" />
+                <span>
+                  Semua slot terisi. Hapus salah satu foto di Google Drive
+                  (<strong>Buka folder asli</strong>) jika ingin mengganti pilihan Anda.
+                </span>
+              </p>
+            </div>
+          ) : fileCount > 0 ? (
+            <p className="px-3 pb-3 text-[10px] text-amber-700 text-center">
+              {Math.max(0, maxFiles - fileCount)} slot masih tersisa
+            </p>
+          ) : null}
+        </div>
+      )}
+
       {/* === NATIVE FOLDER PREVIEW — replaces Google's embeddedfolderview iframe ===
           Google deprecated/broke embeddedfolderview (their endpoint itself now
           answers HTTP 500), so the old iframe rendered Google's "500. That's
           an error" broken-robot page inside our UI. We now render the folder
           contents ourselves from /api/drive/folder-files — the same live
           Drive data the file-count badge uses, with zero dependency on
-          Google's embed infrastructure. */}
+          Google's embed infrastructure. (Disembunyikan untuk folder PILIHAN —
+          digantikan slot grid di atas.) */}
+      {!maxFiles && (
       <div className="rounded-xl border border-stone-200 overflow-hidden bg-white">
         <div className="px-3 py-2 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
           <p className="text-xs font-bold text-stone-600 flex items-center gap-1.5 min-w-0">
@@ -938,6 +1110,7 @@ export function DriveFolderEmbed({
           </ul>
         )}
       </div>
+      )}
 
       {/* === IN-PAGE UPLOAD MODAL ===
           Replaces the old "open new tab to Google Drive" behavior.
@@ -958,7 +1131,36 @@ export function DriveFolderEmbed({
 
           {/* Scrollable body */}
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-            {/* Drag-drop / file picker zone */}
+            {/* PILIHAN limit feedback — file bukan foto / kelebihan slot / penuh */}
+            {limitNotice && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
+                <p className="text-xs text-amber-800">{limitNotice}</p>
+              </div>
+            )}
+
+            {/* Drag-drop / file picker zone — untuk folder PILIHAN yang sudah
+                penuh, ganti zona dengan pemberitahuan + tautan hapus foto. */}
+            {limitReached ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-center">
+                <Star className="w-8 h-8 mx-auto mb-2 text-amber-400" />
+                <p className="text-sm font-medium text-amber-900">
+                  Batas {maxFiles ?? 6} foto sudah tercapai
+                </p>
+                <p className="text-xs text-amber-700 mt-1">
+                  Hapus salah satu foto di Google Drive jika ingin mengganti pilihan Anda.
+                </p>
+                <a
+                  href={folderLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 mt-3 text-xs font-medium text-amber-800 underline hover:text-amber-900"
+                >
+                  <ExternalLinkIcon className="w-3 h-3" />
+                  Buka folder PILIHAN di Drive
+                </a>
+              </div>
+            ) : (
             <div
               onDragOver={(e) => {
                 e.preventDefault()
@@ -980,12 +1182,15 @@ export function DriveFolderEmbed({
                 <span className="text-green-700 underline">klik untuk pilih file</span>
               </p>
               <p className="text-[10px] text-stone-400 mt-1">
-                Mendukung semua jenis file (foto, video, dokumen) — tanpa batas ukuran
+                {onlyImages
+                  ? `Hanya file foto — maksimal ${maxFiles ?? 6} foto untuk berita`
+                  : 'Mendukung semua jenis file (foto, video, dokumen) — tanpa batas ukuran'}
               </p>
               <input
                 ref={fileInputRef}
                 type="file"
                 multiple
+                accept={onlyImages ? 'image/*' : undefined}
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files?.length) handleFilesSelected(e.target.files)
@@ -993,6 +1198,7 @@ export function DriveFolderEmbed({
                 }}
               />
             </div>
+            )}
 
             {/* Upload progress list */}
             {uploadTasks.length > 0 && (

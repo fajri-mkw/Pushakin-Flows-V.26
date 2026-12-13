@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/select'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
-import { useAppStore, STAGES, ROLE_CONFIG, getRoleDisplayName, getStage2Dependency, isDivisionFolderId, getDivisionFromFolderId, DRIVE_DIVISIONS } from '@/lib/store'
+import { useAppStore, STAGES, ROLE_CONFIG, getRoleDisplayName, getStage2Dependency, isDivisionFolderId, getDivisionFromFolderId, DRIVE_DIVISIONS, PILIHAN_MAX_FILES } from '@/lib/store'
 import { chunkedUploadFile } from '@/lib/chunked-upload'
 import { FileUpload } from '@/components/pushakin/file-upload'
 import { DriveFolderEmbed } from '@/components/pushakin/drive-folder-embed'
@@ -487,7 +487,7 @@ Pushakin Flows — Sistem Manajemen Produksi`
         : `Buat ulang folder Google Drive untuk proyek "${project.title}"?\n\n`) +
       `Tindakan ini akan:\n` +
       `• Membuat folder BARU di Google Drive (struktur: PRODUKSI, PASCA PRODUKSI + subfolder per petugas & output)\n` +
-      `• Petugas Photographer, Videographer, Content Creator & Audio mendapat 1 subfolder di PRODUKSI berisi pembagian UMUM/PRIVATE dengan folder output di dalamnya\n` +
+      `• Petugas Photographer, Videographer, Content Creator & Audio mendapat 1 subfolder di PRODUKSI berisi pembagian PILIHAN (maks 6 foto terbaik untuk berita), UMUM (galeri LIHUM) & PRIVATE (rahasia)\n` +
       `• Reporter & Graphic Designer mendapat subfolder biasa (folder output langsung di dalamnya, tanpa pembagian)\n` +
       (hasNoFolders
         ? `• Folder belum pernah dibuat untuk proyek ini — folder standar akan dibuat dan seluruh petugas mendapat akses upload/download\n\n`
@@ -824,7 +824,7 @@ Pushakin Flows — Sistem Manajemen Produksi`
                         }
                       }
 
-                      // Division folder (UMUM/PRIVATE inside a PRODUKSI user subfolder)
+                      // Division folder (UMUM/PRIVATE/PILIHAN inside a PRODUKSI user subfolder)
                       if (isDivisionFolderId(f.folderId)) {
                         const userPrefix = f.folderId.slice(0, -(division!.length + 1))
                         const matchedUser = users.find(u => userPrefix.endsWith('-' + u.id))
@@ -832,12 +832,14 @@ Pushakin Flows — Sistem Manajemen Produksi`
                           id: `${project.id}-${f.folderId}`,
                           folderId: f.folderId,
                           name: f.name,
-                          desc: division === 'umum'
-                            ? `Hasil yang boleh dibagikan${matchedUser ? ' - ' + matchedUser.name : ''}`
-                            : `Hasil yang TIDAK boleh dibagikan${matchedUser ? ' - ' + matchedUser.name : ''}`,
-                          color: division === 'umum' ? 'text-green-600' : 'text-red-500',
-                          bg: division === 'umum' ? 'bg-green-50' : 'bg-red-50',
-                          border: division === 'umum' ? 'border-green-200' : 'border-red-200',
+                          desc: division === 'pilihan'
+                            ? `Foto pilihan untuk berita (maks ${PILIHAN_MAX_FILES})${matchedUser ? ' - ' + matchedUser.name : ''}`
+                            : division === 'umum'
+                              ? `Hasil yang boleh dibagikan${matchedUser ? ' - ' + matchedUser.name : ''}`
+                              : `Hasil yang TIDAK boleh dibagikan${matchedUser ? ' - ' + matchedUser.name : ''}`,
+                          color: division === 'pilihan' ? 'text-amber-600' : division === 'umum' ? 'text-green-600' : 'text-red-500',
+                          bg: division === 'pilihan' ? 'bg-amber-50' : division === 'umum' ? 'bg-green-50' : 'bg-red-50',
+                          border: division === 'pilihan' ? 'border-amber-200' : division === 'umum' ? 'border-green-200' : 'border-red-200',
                           link: f.webViewLink,
                           assignedRoles: matchedUser ? [matchedUser.role] : [],
                           assignedUsers: matchedUser ? [{
@@ -913,7 +915,7 @@ Pushakin Flows — Sistem Manajemen Produksi`
           showAlert(
             `Berhasil! ${newFolders.length} folder Google Drive telah dibuat ulang untuk proyek "${project.title}".\n\n` +
             (useDivisions
-              ? `Petugas Photographer, Videographer, Content Creator & Audio mendapat 1 subfolder PRODUKSI berisi pembagian UMUM/PRIVATE dengan folder output di dalamnya. Reporter & Graphic Designer mendapat subfolder biasa.\n\n`
+              ? `Petugas Photographer, Videographer, Content Creator & Audio mendapat 1 subfolder PRODUKSI berisi pembagian PILIHAN (maks 6 foto terbaik untuk berita), UMUM (galeri LIHUM) & PRIVATE (rahasia). Reporter & Graphic Designer mendapat subfolder biasa.\n\n`
               : '') +
             `Petugas sekarang dapat mengunggah tugas tanpa error "Folder tidak valid".`,
           )
@@ -3464,7 +3466,7 @@ function TaskCard({
   const formatFolderLabel = (f: DriveFolder): string => {
     const baseName = f.name.split(' (')[0]
     const division = getDivisionFromFolderId(f.folderId)
-    const divisionPrefix = division === 'umum' ? 'UMUM/' : division === 'private' ? 'PRIVATE/' : ''
+    const divisionPrefix = division === 'umum' ? 'UMUM/' : division === 'private' ? 'PRIVATE/' : division === 'pilihan' ? 'PILIHAN/' : ''
     if (isOutputSubfolder(f)) {
       const workerName = f.assignedUsers?.[0]?.userName
       if (workerName) {
@@ -3573,8 +3575,19 @@ function TaskCard({
 
     // If we have output subfolders, use those as upload destinations
     // This ensures workers upload to the correct output-type folder
+    //
+    // PILIHAN-AWARE: the PILIHAN division folder (foto pilihan utk berita,
+    // maks 6) TIDAK punya output subfolder — foto diupload LANGSUNG ke
+    // folder itu. Jadi selalu ditambahkan sebagai tujuan upload bagi
+    // worker yang berhak, ditempatkan PALING DEPAN agar area upload
+    // PILIHAN (6 slot) tampil sebelum folder output UMUM/PRIVATE.
     if (myOutputSubs.length > 0) {
-      return myOutputSubs
+      const myPilihan = visibleFolders.filter(f =>
+        isDivisionFolderId(f.folderId)
+        && getDivisionFromFolderId(f.folderId) === 'pilihan'
+        && f.assignedUsers?.some((au: any) => au.userId === myUserId && au.upload)
+      )
+      return [...myPilihan, ...myOutputSubs]
     }
 
     // 2. Cari user-named subfolder milik user ini (fallback jika tidak ada output subfolders)
@@ -3981,6 +3994,12 @@ function TaskCard({
                             <DriveFolderEmbed
                               folderLink={folder.link || ''}
                               folderLabel={formatFolderLabel(folder)}
+                              // PILIHAN — folder pilihan foto utk berita: maks 6 foto,
+                              // hanya file gambar (divalidasi ulang di sisi server
+                              // oleh /api/drive/upload-url — klien tak bisa mem-bypass).
+                              {...(getDivisionFromFolderId(folder.folderId) === 'pilihan'
+                                ? { maxFiles: PILIHAN_MAX_FILES, onlyImages: true }
+                                : {})}
                               onFilesDetected={(info) => {
                                 // Track that at least one file has been uploaded
                                 // across any of the user's folders. Use the max so

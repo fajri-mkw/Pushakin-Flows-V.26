@@ -300,15 +300,16 @@ export async function setupWorkerDriveFolders(params: {
         })
         result.createdLogicalIds.push(userSubLogicalId)
 
-        // 5c. Pembagian UMUM/PRIVATE — hanya untuk role galeri LIHUM
+        // 5c. Pembagian UMUM/PRIVATE/PILIHAN — hanya untuk role galeri LIHUM
         //     (Photographer, Videographer, Content Creator, Audio) di
         //     folder PRODUKSI proyek struktur baru.
         const useDivisions = parentType === 'raw' && !isLegacyStructure && roleGetsDriveDivisions(role)
 
         if (useDivisions) {
           for (const division of DRIVE_DIVISIONS) {
-            const divisionName = division === 'umum' ? 'UMUM' : 'PRIVATE'
+            const divisionName = division === 'umum' ? 'UMUM' : division === 'private' ? 'PRIVATE' : 'PILIHAN'
             const isUmum = division === 'umum'
+            const isPilihan = division === 'pilihan'
             const divLogicalId = `${userSubLogicalId}-${division}`
 
             const divFolder = await createDriveFolder(accessToken, {
@@ -321,14 +322,16 @@ export async function setupWorkerDriveFolders(params: {
               projectId,
               folderId: divLogicalId,
               name: divisionName,
-              description: isUmum
-                ? `Hasil yang boleh dibagikan — ${userName}`
-                : `Hasil yang TIDAK boleh dibagikan — ${userName}`,
+              description: isPilihan
+                ? `Foto pilihan untuk berita (maks 6) — ${userName}`
+                : isUmum
+                  ? `Hasil yang boleh dibagikan — ${userName}`
+                  : `Hasil yang TIDAK boleh dibagikan — ${userName}`,
               link: divFolder.webViewLink,
               assignedRoles: JSON.stringify([role]),
-              color: isUmum ? 'text-green-600' : 'text-red-500',
-              bgColor: isUmum ? 'bg-green-50' : 'bg-red-50',
-              borderColor: isUmum ? 'border-green-200' : 'border-red-200',
+              color: isPilihan ? 'text-amber-600' : isUmum ? 'text-green-600' : 'text-red-500',
+              bgColor: isPilihan ? 'bg-amber-50' : isUmum ? 'bg-green-50' : 'bg-red-50',
+              borderColor: isPilihan ? 'border-amber-200' : isUmum ? 'border-green-200' : 'border-red-200',
               assignedUsers: JSON.stringify([{
                 userId,
                 userName,
@@ -339,35 +342,38 @@ export async function setupWorkerDriveFolders(params: {
             })
             result.createdLogicalIds.push(divLogicalId)
 
-            // Output subfolders di dalam division
-            for (let i = 0; i < outputs.length; i++) {
-              const outputName = resolveOutputName(outputs[i])
-              if (!outputName) continue
-              const outFolder = await createDriveFolder(accessToken, {
-                name: outputName,
-                parentId: divFolder.id,
-                sharedDriveId: driveIdForCreate,
-              })
-              const outLogicalId = `${divLogicalId}-output-${i}`
-              await insertFolderRow(client, {
-                projectId,
-                folderId: outLogicalId,
-                name: outputName,
-                description: `Output ${outputName} (${divisionName}) — ${userName}`,
-                link: outFolder.webViewLink,
-                assignedRoles: JSON.stringify([role]),
-                color: isUmum ? 'text-green-500' : 'text-red-400',
-                bgColor: isUmum ? 'bg-green-50/50' : 'bg-red-50/50',
-                borderColor: isUmum ? 'border-green-100' : 'border-red-100',
-                assignedUsers: JSON.stringify([{
-                  userId,
-                  userName,
-                  download: policy.download,
-                  upload: true,
-                }]),
-                parentFolderId: divLogicalId,
-              })
-              result.createdLogicalIds.push(outLogicalId)
+            // Output subfolders di dalam division — TIDAK untuk PILIHAN
+            // (foto diupload langsung ke folder PILIHAN, maks 6)
+            if (!isPilihan) {
+              for (let i = 0; i < outputs.length; i++) {
+                const outputName = resolveOutputName(outputs[i])
+                if (!outputName) continue
+                const outFolder = await createDriveFolder(accessToken, {
+                  name: outputName,
+                  parentId: divFolder.id,
+                  sharedDriveId: driveIdForCreate,
+                })
+                const outLogicalId = `${divLogicalId}-output-${i}`
+                await insertFolderRow(client, {
+                  projectId,
+                  folderId: outLogicalId,
+                  name: outputName,
+                  description: `Output ${outputName} (${divisionName}) — ${userName}`,
+                  link: outFolder.webViewLink,
+                  assignedRoles: JSON.stringify([role]),
+                  color: isUmum ? 'text-green-500' : 'text-red-400',
+                  bgColor: isUmum ? 'bg-green-50/50' : 'bg-red-50/50',
+                  borderColor: isUmum ? 'border-green-100' : 'border-red-100',
+                  assignedUsers: JSON.stringify([{
+                    userId,
+                    userName,
+                    download: policy.download,
+                    upload: true,
+                  }]),
+                  parentFolderId: divLogicalId,
+                })
+                result.createdLogicalIds.push(outLogicalId)
+              }
             }
           }
         } else {
@@ -407,6 +413,58 @@ export async function setupWorkerDriveFolders(params: {
         console.error(`[WORKER-FOLDERS] Gagal buat user subfolder di "${parentType}" untuk ${userName}:`, subErr)
         result.skippedParents.push(`${parentType} (error: ${subErr instanceof Error ? subErr.message : 'unknown'})`)
         // Non-fatal — lanjut ke parent berikutnya (entry parent tetap di-update)
+      }
+    } else {
+      // 5b'. RETROFIT PILIHAN — proyek berjalan yang user subfolder-nya SUDAH
+      // ada (struktur lama 2 divisi: UMUM/PRIVATE) tapi belum punya divisi
+      // PILIHAN (fitur baru). Buat HANYA folder PILIHAN di dalam subfolder
+      // petugas yang sudah ada — idempotent, tidak menyentuh struktur lain,
+      // jadi tombol "Buat Ulang Folder Drive" / repair-task-folders bisa
+      // memigrasi proyek lama tanpa membuat ulang semuanya.
+      const useDivisions = parentType === 'raw' && !isLegacyStructure && roleGetsDriveDivisions(role)
+      const pilihanLogicalId = `${subfolderPrefix}-pilihan`
+      if (useDivisions && !existingFolderIds.some(id => id.startsWith(pilihanLogicalId))) {
+        try {
+          const subLinkRes = await client.execute({
+            sql: `SELECT link FROM drive_folders WHERE projectId = ? AND folderId = ? LIMIT 1`,
+            args: [bind(projectId), bind(subfolderPrefix)],
+          })
+          const subLink = subLinkRes.rows.length > 0
+            ? String((subLinkRes.rows[0] as Record<string, unknown>).link || '')
+            : ''
+          const userSubDriveId = extractDriveIdFromLink(subLink)
+          if (userSubDriveId) {
+            const divFolder = await createDriveFolder(accessToken, {
+              name: 'PILIHAN',
+              parentId: userSubDriveId,
+              sharedDriveId: driveIdForCreate,
+            })
+            await insertFolderRow(client, {
+              projectId,
+              folderId: pilihanLogicalId,
+              name: 'PILIHAN',
+              description: `Foto pilihan untuk berita (maks 6) — ${userName}`,
+              link: divFolder.webViewLink,
+              assignedRoles: JSON.stringify([role]),
+              color: 'text-amber-600',
+              bgColor: 'bg-amber-50',
+              borderColor: 'border-amber-200',
+              assignedUsers: JSON.stringify([{
+                userId,
+                userName,
+                download: true,
+                upload: true,
+              }]),
+              parentFolderId: subfolderPrefix,
+            })
+            result.createdLogicalIds.push(pilihanLogicalId)
+          } else {
+            result.skippedParents.push(`${parentType} (link subfolder petugas tidak valid — PILIHAN dilewati)`)
+          }
+        } catch (pilihanErr) {
+          console.error(`[WORKER-FOLDERS] Gagal retrofit PILIHAN untuk ${userName}:`, pilihanErr)
+          result.skippedParents.push(`${parentType} (PILIHAN gagal: ${pilihanErr instanceof Error ? pilihanErr.message : 'unknown'})`)
+        }
       }
     }
 

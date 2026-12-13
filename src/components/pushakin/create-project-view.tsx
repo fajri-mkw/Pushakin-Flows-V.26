@@ -173,7 +173,7 @@ export function CreateProjectView() {
   const [selectedUsers, setSelectedUsers] = useState<Record<string, string[]>>({}) // role → list of selected user IDs
   // Default-checked workflow folders. Hanya PRODUKSI (1) dan PASCA PRODUKSI (2)
   // yang auto-checked. Folder PUBLIC/UMUM dan PRIVATE/RAHASIA TIDAK lagi dibuat
-  // terpisah — pembagian UMUM/PRIVATE kini otomatis ada DI DALAM subfolder
+  // terpisah — pembagian PILIHAN/UMUM/PRIVATE kini otomatis ada DI DALAM subfolder
   // PRODUKSI setiap Petugas Tahap 1 (lihat create-user-subfolders divisions).
   const [selectedFolders, setSelectedFolders] = useState(['raw', 'revised'])
   const [folderRoles, setFolderRoles] = useState<Record<string, string[]>>({})
@@ -1092,7 +1092,7 @@ export function CreateProjectView() {
                   if (usersWithUpload.length > 0) {
                     setDriveCreatingStatus(
                       folderType === 'raw'
-                        ? 'Membuat subfolder petugas untuk PRODUKSI (UMUM/PRIVATE utk Photographer, Videographer, Content Creator & Audio)...'
+                        ? 'Membuat subfolder petugas untuk PRODUKSI (PILIHAN/UMUM/PRIVATE utk Photographer, Videographer, Content Creator & Audio)...'
                         : `Membuat subfolder petugas untuk ${folderType}...`
                     )
                     try {
@@ -1115,14 +1115,14 @@ export function CreateProjectView() {
                         if (subData.success && subData.subfolders) {
                           // Map subfolders to the same format as the main folders.
                           // Handles FOUR shapes (new division structure + legacy flat):
-                          //   1. Division folder:        raw-{role}-{userId}-umum | -private
+                          //   1. Division folder:        raw-{role}-{userId}-umum | -private | -pilihan
                           //   2. Division output folder: raw-{role}-{userId}-{umum|private}-output-{i}
                           //   3. Legacy output folder:   raw-{role}-{userId}-output-{i}
                           //   4. User subfolder:         raw-{role}-{userId}
                           const mappedSubs = subData.subfolders.map((f: { folderId: string; name: string; webViewLink: string }) => {
                             const isOutputSub = f.folderId.includes('-output-')
                             const division = getDivisionFromFolderId(f.folderId)
-                            const divisionLabel = division === 'umum' ? 'UMUM' : division === 'private' ? 'PRIVATE' : ''
+                            const divisionLabel = division === 'umum' ? 'UMUM' : division === 'private' ? 'PRIVATE' : division === 'pilihan' ? 'PILIHAN' : ''
 
                             if (isOutputSub) {
                               const outputPrefix = f.folderId.substring(0, f.folderId.indexOf('-output-'))
@@ -1154,19 +1154,21 @@ export function CreateProjectView() {
                               }
                             }
 
-                            // Division folder (UMUM/PRIVATE inside a PRODUKSI user subfolder)
+                            // Division folder (UMUM/PRIVATE/PILIHAN inside a PRODUKSI user subfolder)
                             if (isDivisionFolderId(f.folderId)) {
                               const userPrefix = f.folderId.slice(0, -(division!.length + 1))
                               const matchedUser = users.find(u => userPrefix.endsWith('-' + u.id))
                               return {
                                 folderId: f.folderId,
                                 name: f.name,
-                                desc: division === 'umum'
-                                  ? `Hasil yang boleh dibagikan${matchedUser ? ' - ' + matchedUser.name : ''}`
-                                  : `Hasil yang TIDAK boleh dibagikan${matchedUser ? ' - ' + matchedUser.name : ''}`,
-                                color: division === 'umum' ? 'text-green-600' : 'text-red-500',
-                                bg: division === 'umum' ? 'bg-green-50' : 'bg-red-50',
-                                border: division === 'umum' ? 'border-green-200' : 'border-red-200',
+                                desc: division === 'pilihan'
+                                  ? `Foto pilihan untuk berita (maks 6)${matchedUser ? ' - ' + matchedUser.name : ''}`
+                                  : division === 'umum'
+                                    ? `Hasil yang boleh dibagikan${matchedUser ? ' - ' + matchedUser.name : ''}`
+                                    : `Hasil yang TIDAK boleh dibagikan${matchedUser ? ' - ' + matchedUser.name : ''}`,
+                                color: division === 'pilihan' ? 'text-amber-600' : division === 'umum' ? 'text-green-600' : 'text-red-500',
+                                bg: division === 'pilihan' ? 'bg-amber-50' : division === 'umum' ? 'bg-green-50' : 'bg-red-50',
+                                border: division === 'pilihan' ? 'border-amber-200' : division === 'umum' ? 'border-green-200' : 'border-red-200',
                                 link: f.webViewLink,
                                 assignedRoles: matchedUser ? [matchedUser.role] : [],
                                 assignedUsers: matchedUser ? [{
@@ -2824,7 +2826,7 @@ export function CreateProjectView() {
             <p className="text-xs text-indigo-600/70 mb-4 ml-8">
               ✅ Folder <span className="font-semibold">PRODUKSI</span> &amp; <span className="font-semibold">PASCA PRODUKSI</span> sudah tercentang otomatis. Akses <span className="font-semibold">Download/Upload</span> terisi otomatis sesuai tahapan kerja: T1 (UL) · T2 PRODUKSI (DL) · T2 PASCA PRODUKSI (UL) · T3 (DL+UL) · T4 (DL+UL) · T5 (DL). Manager tetap dapat menyesuaikan manual.
               <br />
-              📁 Petugas <span className="font-semibold">Photographer, Videographer, Content Creator, dan Audio</span> otomatis mendapat <span className="font-semibold">1 subfolder di PRODUKSI</span> berisi pembagian <span className="font-semibold">UMUM</span> (isi galeri LIHUM) dan <span className="font-semibold">PRIVATE</span> (rahasia), masing-masing berisi folder output sesuai kebutuhan. Reporter &amp; Graphic Designer mendapat subfolder biasa dengan folder output langsung di dalamnya (tanpa pembagian) karena tugasnya tidak akan dibagikan.
+              📁 Petugas <span className="font-semibold">Photographer, Videographer, Content Creator, dan Audio</span> otomatis mendapat <span className="font-semibold">1 subfolder di PRODUKSI</span> berisi pembagian <span className="font-semibold">PILIHAN</span> (foto terbaik untuk berita, maks 6 slot), <span className="font-semibold">UMUM</span> (isi galeri LIHUM), dan <span className="font-semibold">PRIVATE</span> (rahasia) — PILIHAN diisi foto langsung tanpa subfolder output, sedangkan UMUM &amp; PRIVATE masing-masing berisi folder output sesuai kebutuhan. Reporter &amp; Graphic Designer mendapat subfolder biasa dengan folder output langsung di dalamnya (tanpa pembagian) karena tugasnya tidak akan dibagikan.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 ml-8">
               {FOLDER_OPTIONS.filter(f => !(f as { hidden?: boolean }).hidden).map(folder => {

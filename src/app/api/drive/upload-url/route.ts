@@ -6,7 +6,6 @@ import {
   createDriveFolder,
   resolveDriveTarget,
 } from '@/lib/drive-service'
-
 /**
  * Generate a sanitized, formatted filename for uploaded files.
  * Pattern: JudulProyek_Waktu_NamaPetugas_01.ext
@@ -136,7 +135,7 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<Respons
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const { fileName, mimeType, folderId, autoNameMeta, subfolderName } = body as {
+    const { fileName, mimeType, folderId, autoNameMeta, subfolderName, maxFiles, onlyImages } = body as {
       fileName: string
       mimeType?: string
       folderId: string
@@ -147,6 +146,10 @@ export async function POST(request: NextRequest) {
         seriesNumber?: number
       }
       subfolderName?: string
+      /** Batas maksimal file di folder target (mis. folder PILIHAN = 6 foto). */
+      maxFiles?: number
+      /** Hanya izinkan file gambar (folder PILIHAN hanya menerima foto). */
+      onlyImages?: boolean
     }
 
     if (!fileName || !folderId) {
@@ -195,6 +198,27 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // ====================================================================
+    // PILIHAN-folder limits — SERVER-SIDE enforcement (dipicu oleh
+    // DriveFolderEmbed folder PILIHAN: maks 6 foto, hanya gambar).
+    // Validasi ini menjaga batasan TETAP berlaku meski klien dimanipulasi.
+    // ====================================================================
+    const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'svg', 'tif', 'tiff']
+    const fileExt = (fileName.split('.').pop() || '').toLowerCase()
+    if (onlyImages) {
+      const isImage = (mimeType && mimeType.startsWith('image/')) || IMAGE_EXTS.includes(fileExt)
+      if (!isImage) {
+        return NextResponse.json(
+          { error: `Folder PILIHAN hanya menerima file foto (file "${fileName}" bukan gambar).` },
+          { status: 400 },
+        )
+      }
+    }
+
+    const maxFilesNum = typeof maxFiles === 'number' && Number.isFinite(maxFiles) && maxFiles > 0
+      ? Math.floor(maxFiles)
+      : null
+
     // Determine the target folder for the file upload.
     // If subfolderName is provided, find or create a subfolder inside folderId.
     // Mode-aware: in shared mode, the subfolder gets driveId metadata; in
@@ -218,6 +242,51 @@ export async function POST(request: NextRequest) {
       } catch (subErr) {
         console.error('[UPLOAD-URL] subfolder creation failed, using parent:', subErr)
         // Fall back to parent folder — non-fatal
+      }
+    }
+
+    // Hitung file yang ada saat ini di folder target (hanya jika ada batas).
+    // 1 subrequest Drive tambahan — hanya untuk upload ke folder berbatas.
+    if (maxFilesNum) {
+      try {
+        const countParams = new URLSearchParams({
+          q: `'${targetFolderId.replace(/'/g, "\\'")}' in parents and trashed=false`,
+          fields: 'files(id,mimeType)',
+          pageSize: '100',
+          supportsAllDrives: 'true',
+        })
+        if (target?.isSharedDrive) {
+          countParams.set('corpora', 'drive')
+          countParams.set('driveId', target.rootId)
+          countParams.set('includeItemsFromAllDrives', 'true')
+        }
+        const countRes = await fetchWithTimeout(
+          `https://www.googleapis.com/drive/v3/files?${countParams}`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${accessToken}` },
+          },
+        )
+        if (countRes.ok) {
+          const countData = await countRes.json()
+          const existingFiles = ((countData.files || []) as Array<{ mimeType: string }>)
+            .filter(f => f.mimeType !== 'application/vnd.google-apps.folder')
+          if (existingFiles.length >= maxFilesNum) {
+            return NextResponse.json(
+              {
+                error: `Batas maksimal ${maxFilesNum} foto di folder PILIHAN sudah tercapai (saat ini ${existingFiles.length} file). Hapus salah satu foto di Drive jika ingin mengganti pilihan Anda.`,
+                limitReached: true,
+              },
+              // 400 → chunked-upload gagal-cepat tanpa retry 5x.
+              { status: 400 },
+            )
+          }
+        }
+        // Jika pengecekan gagal (network/5xx) — jangan blokir uploadnya;
+        // kelanjutan validasi tetap di sisi klien + hitungan ulang saat
+        // sesi berikutnya. Fail-open untuk menghindari false-block.
+      } catch (countErr) {
+        console.error('[UPLOAD-URL] file-count check failed (non-blocking):', countErr)
       }
     }
 

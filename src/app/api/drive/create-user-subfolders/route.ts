@@ -164,14 +164,15 @@ export async function POST(request: NextRequest) {
     // PRODUKSI, custom) keep the flat user-subfolder → output structure.
     // NOTE: even for 'raw', divisions are only created for ELIGIBLE roles
     // (see DRIVE_DIVISION_ROLES) — enforced per-user inside the loop below.
+    // PILIHAN division: photo-selection folder (maks 6 foto, untuk berita) —
+    // created WITHOUT output subfolders inside (photos go directly in).
     const useDivisions = folderType === 'raw'
       && Array.isArray(divisions)
-      && divisions.some(d => d === 'umum' || d === 'private')
-    // Sanitize the division list (order preserved: UMUM first for a natural layout)
+      && divisions.some(d => d === 'umum' || d === 'private' || d === 'pilihan')
+    // Sanitize the division list (order: UMUM, PRIVATE, PILIHAN — matches
+    // DRIVE_DIVISIONS for a natural folder layout)
     const divisionList = useDivisions
-      ? (divisions!.includes('umum') && divisions!.includes('private')
-          ? ['umum', 'private']
-          : divisions!.filter(d => d === 'umum' || d === 'private'))
+      ? (['umum', 'private', 'pilihan'] as const).filter(d => divisions!.includes(d))
       : []
 
     const settings = await readDriveSettings()
@@ -226,9 +227,11 @@ export async function POST(request: NextRequest) {
       if (userUseDivisions) {
         // === DIVISION STRUCTURE (eligible roles only — gallery content) ===
         // The stage-1 worker gets ONE folder with the public/private sorting
-        // built in. Output folders are created inside EACH division.
+        // built in. Output folders are created inside EACH division — EXCEPT
+        // PILIHAN (photo-selection: photos are uploaded directly into the
+        // PILIHAN folder itself, max 6 — enforced client + server side).
         for (const division of divisionList) {
-          const divisionName = division === 'umum' ? 'UMUM' : 'PRIVATE'
+          const divisionName = division === 'umum' ? 'UMUM' : division === 'private' ? 'PRIVATE' : 'PILIHAN'
           const divisionFolder = await createFolder(
             accessToken,
             divisionName,
@@ -242,19 +245,22 @@ export async function POST(request: NextRequest) {
             folderId: divisionLogicalId,
           })
 
-          // Output-type subfolders inside this division
-          for (let i = 0; i < outputTypes.length; i++) {
-            const outputName = resolveOutputName(user.userId, outputTypes[i])
-            const outputSubfolder = await createFolder(
-              accessToken,
-              outputName,
-              divisionFolder.id,
-              driveIdForCreate
-            )
-            createdSubfolders.push({
-              ...outputSubfolder,
-              folderId: `${divisionLogicalId}-output-${i}`,
-            })
+          // Output-type subfolders inside this division (NOT for PILIHAN —
+          // photos go directly into the PILIHAN folder, no nested outputs)
+          if (division !== 'pilihan') {
+            for (let i = 0; i < outputTypes.length; i++) {
+              const outputName = resolveOutputName(user.userId, outputTypes[i])
+              const outputSubfolder = await createFolder(
+                accessToken,
+                outputName,
+                divisionFolder.id,
+                driveIdForCreate
+              )
+              createdSubfolders.push({
+                ...outputSubfolder,
+                folderId: `${divisionLogicalId}-output-${i}`,
+              })
+            }
           }
         }
       } else {

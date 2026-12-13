@@ -76,6 +76,10 @@ export interface ChunkedUploadOptions {
    * kegiatan/surat folder (e.g. "Notulensi", "Dokumentasi").
    */
   subfolderName?: string
+  /** Batas maksimal file di folder target (folder PILIHAN = 6) — divalidasi server. */
+  maxFiles?: number
+  /** Hanya izinkan file gambar (folder PILIHAN hanya menerima foto). */
+  onlyImages?: boolean
 }
 
 /**
@@ -90,7 +94,7 @@ export interface ChunkedUploadOptions {
 export async function chunkedUploadFile(
   options: ChunkedUploadOptions,
 ): Promise<UploadedFile> {
-  const { file, folderId, onProgress, autoNameMeta, signal, subfolderName } = options
+  const { file, folderId, onProgress, autoNameMeta, signal, subfolderName, maxFiles, onlyImages } = options
 
   onProgress?.(1, 'Menyiapkan koneksi Google Drive...')
 
@@ -139,6 +143,8 @@ export async function chunkedUploadFile(
           folderId,
           autoNameMeta,
           subfolderName,
+          ...(maxFiles ? { maxFiles } : {}),
+          ...(onlyImages ? { onlyImages: true } : {}),
         }),
         signal,
       })
