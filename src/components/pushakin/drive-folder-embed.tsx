@@ -29,6 +29,8 @@ import {
   ChevronRight,
   X,
   ExternalLink as ExternalLinkIcon,
+  Eye,
+  Download,
 } from 'lucide-react'
 import { chunkedUploadFile } from '@/lib/chunked-upload'
 import { warmupDrive } from '@/lib/drive-warmup'
@@ -483,6 +485,13 @@ export function DriveFolderEmbed({
   // Notifikasi sementara utk penyesuaian seleksi (file bukan foto / kelebihan slot)
   const [limitNotice, setLimitNotice] = useState<string | null>(null)
 
+  // === Hapus file (slot PILIHAN) — state ===
+  // Petugas non-anggota Shared Drive tidak bisa membuka Google Drive untuk
+  // menghapus file — sediakan hapus via aplikasi (Service Account).
+  // (Handler didefinisikan SETELAH checkFiles — lihat bawah.)
+  const [deletingFileId, setDeletingFileId] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
   // === Modal state ===
   const [modalOpen, setModalOpen] = useState(false)
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([])
@@ -529,6 +538,37 @@ export function DriveFolderEmbed({
       }
     },
     [folderId, folderLink, onFilesDetected],
+  )
+
+  // === Hapus file (slot PILIHAN) — handler (butuh checkFiles → didefinisikan setelahnya) ===
+  const handleDeleteFile = useCallback(
+    async (file: DriveFile) => {
+      if (deletingFileId) return
+      const ok = window.confirm(
+        `Hapus "${file.name}" dari folder ini?\nSlot akan kosong setelah file dihapus.`,
+      )
+      if (!ok) return
+      setDeletingFileId(file.id)
+      setDeleteError(null)
+      try {
+        const res = await fetch('/api/drive/delete-file', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileId: file.id }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+        // Refresh daftar file (silent) supaya slot ter-update.
+        await checkFiles(true)
+        setLimitNotice(`"${file.name}" dihapus — slot tersedia kembali.`)
+        window.setTimeout(() => setLimitNotice(null), 4000)
+      } catch (err) {
+        setDeleteError(err instanceof Error ? err.message : 'Gagal menghapus file')
+      } finally {
+        setDeletingFileId(null)
+      }
+    },
+    [checkFiles, deletingFileId],
   )
 
   // Initial check + auto-poll every 60 seconds (only while modal is closed —
@@ -964,20 +1004,49 @@ export function DriveFolderEmbed({
                 const f = files[i]
                 if (f) {
                   const Icon = getFileIcon(f.name, f.mimeType)
+                  const isImg = (f.mimeType || '').startsWith('image/')
                   return (
-                    <a
-                      key={f.id}
-                      href={`https://drive.google.com/file/d/${f.id}/view`}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={`Buka "${f.name}" di Drive`}
-                      className="aspect-square rounded-lg border border-amber-300 bg-white p-2 flex flex-col items-center justify-center gap-1 text-center hover:border-amber-500 hover:bg-amber-50/60 transition-colors"
-                    >
-                      <Icon className="w-5 h-5 text-amber-500 flex-shrink-0" />
-                      <p className="text-[9px] leading-tight text-stone-600 line-clamp-2 break-all w-full">
-                        {f.name}
-                      </p>
-                    </a>
+                    <div key={f.id} className="relative aspect-square">
+                      <a
+                        href={`/api/drive/file-content?id=${encodeURIComponent(f.id)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`Lihat "${f.name}" (pratinjau di aplikasi — tanpa akses Google Drive)`}
+                        className="w-full h-full rounded-lg border border-amber-300 bg-white p-2 flex flex-col items-center justify-center gap-1 text-center hover:border-amber-500 hover:bg-amber-50/60 transition-colors overflow-hidden"
+                      >
+                        {isImg ? (
+                          // Pratinjau foto via proxy Service Account — link Google
+                          // langsung tidak bisa dibuka non-anggota Shared Drive.
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={`/api/drive/file-content?id=${encodeURIComponent(f.id)}`}
+                            alt={f.name}
+                            loading="lazy"
+                            className="w-full h-full object-cover rounded-md"
+                          />
+                        ) : (
+                          <>
+                            <Icon className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                            <p className="text-[9px] leading-tight text-stone-600 line-clamp-2 break-all w-full">
+                              {f.name}
+                            </p>
+                          </>
+                        )}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteFile(f)}
+                        disabled={deletingFileId === f.id}
+                        title={`Hapus "${f.name}" dari folder ini (via aplikasi — tanpa akses Google Drive)`}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-stone-800/70 hover:bg-red-600 text-white flex items-center justify-center transition-colors"
+                      >
+                        {deletingFileId === f.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <X className="w-3 h-3" />
+                        )}
+                      </button>
+                    </div>
                   )
                 }
                 return (
@@ -992,13 +1061,23 @@ export function DriveFolderEmbed({
             </div>
           )}
 
+          {deleteError && (
+            <div className="px-3 pb-2">
+              <p className="text-[10px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-2 flex items-start gap-1.5">
+                <AlertCircle className="w-3 h-3 mt-px flex-shrink-0" />
+                <span>{deleteError}</span>
+              </p>
+            </div>
+          )}
+
           {limitReached ? (
             <div className="px-3 pb-3">
               <p className="text-[10px] text-amber-800 bg-amber-100 border border-amber-200 rounded-lg px-2.5 py-2 flex items-start gap-1.5">
                 <AlertCircle className="w-3 h-3 mt-px flex-shrink-0" />
                 <span>
-                  Semua slot terisi. Hapus salah satu foto di Google Drive
-                  (<strong>Buka folder asli</strong>) jika ingin mengganti pilihan Anda.
+                  Semua slot terisi. Hapus salah satu foto lewat tombol{' '}
+                  <strong>&times;</strong> di pojok slot (atau <strong>Buka folder asli</strong>{' '}
+                  jika punya akses Drive) jika ingin mengganti pilihan Anda.
                 </span>
               </p>
             </div>
@@ -1035,7 +1114,7 @@ export function DriveFolderEmbed({
               target="_blank"
               rel="noreferrer"
               className="text-[10px] font-medium text-green-700 hover:text-green-800 hover:underline flex items-center gap-1"
-              title="Buka folder asli di Google Drive"
+              title="Buka folder asli di Google Drive (butuh akses anggota Drive)"
             >
               <ExternalLinkIcon className="w-3 h-3" />
               Buka folder asli
@@ -1080,12 +1159,23 @@ export function DriveFolderEmbed({
           <ul className="divide-y divide-stone-100 max-h-96 overflow-y-auto">
             {files.map((f) => {
               const Icon = getFileIcon(f.name, f.mimeType)
+              const isImg = (f.mimeType || '').startsWith('image/')
               return (
                 <li
                   key={f.id}
                   className="px-3 py-2.5 flex items-center gap-3 hover:bg-stone-50 transition-colors"
                 >
-                  <Icon className="w-4 h-4 text-stone-400 flex-shrink-0" />
+                  {isImg ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={`/api/drive/file-content?id=${encodeURIComponent(f.id)}`}
+                      alt={f.name}
+                      loading="lazy"
+                      className="w-8 h-8 rounded-md object-cover border border-stone-200 flex-shrink-0 bg-stone-100"
+                    />
+                  ) : (
+                    <Icon className="w-4 h-4 text-stone-400 flex-shrink-0" />
+                  )}
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-medium text-stone-700 truncate">
                       {f.name}
@@ -1096,13 +1186,20 @@ export function DriveFolderEmbed({
                     </p>
                   </div>
                   <a
-                    href={`https://drive.google.com/file/d/${f.id}/view`}
+                    href={`/api/drive/file-content?id=${encodeURIComponent(f.id)}`}
                     target="_blank"
                     rel="noreferrer"
                     className="text-stone-400 hover:text-green-700 flex-shrink-0"
-                    title="Buka file di Drive"
+                    title="Lihat file (pratinjau di aplikasi — tanpa akses Google Drive)"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <Eye className="w-3.5 h-3.5" />
+                  </a>
+                  <a
+                    href={`/api/drive/file-content?id=${encodeURIComponent(f.id)}&download=1`}
+                    className="text-stone-400 hover:text-green-700 flex-shrink-0"
+                    title="Unduh file"
+                  >
+                    <Download className="w-3.5 h-3.5" />
                   </a>
                 </li>
               )

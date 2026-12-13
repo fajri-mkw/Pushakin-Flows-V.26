@@ -28,6 +28,7 @@ import { useAppStore, STAGES, ROLE_CONFIG, getRoleDisplayName, getStage2Dependen
 import { chunkedUploadFile } from '@/lib/chunked-upload'
 import { FileUpload } from '@/components/pushakin/file-upload'
 import { DriveFolderEmbed } from '@/components/pushakin/drive-folder-embed'
+import { FolderProofPreview, extractFolderIdFromUrl } from '@/components/pushakin/folder-proof-preview'
 import { 
   ArrowLeft, 
   Edit, 
@@ -3824,15 +3825,23 @@ function TaskCard({
                     ))}
                   </div>
                 ) : task.data?.link ? (
-                  <a
-                    href={task.data.link}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-indigo-600 hover:text-indigo-800 hover:underline break-all font-medium flex items-center gap-2"
-                  >
-                    <LinkIcon className="w-4 h-4" />
-                    <span>{task.data.link}</span>
-                  </a>
+                  <div className="space-y-1">
+                    <a
+                      href={task.data.link}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-indigo-600 hover:text-indigo-800 hover:underline break-all font-medium flex items-center gap-2"
+                    >
+                      <LinkIcon className="w-4 h-4" />
+                      <span>{task.data.link}</span>
+                    </a>
+                    {/* Link Google Drive pada Shared Drive yang dibatasi "hanya anggota"
+                        tidak bisa dibuka akun manusia (super admin/petugas) — berikan
+                        pratinjau isi folder di dalam aplikasi via Service Account. */}
+                    {extractFolderIdFromUrl(task.data.link) && (
+                      <FolderProofPreview folderUrl={task.data.link} label="isi folder" />
+                    )}
+                  </div>
                 ) : task.data?.autoApproved ? (
                   <div className="flex items-start gap-2 text-emerald-700">
                     <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />

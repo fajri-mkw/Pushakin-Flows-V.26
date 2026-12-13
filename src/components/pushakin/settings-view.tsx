@@ -19,6 +19,8 @@ import {
   HardDrive,
   Wrench,
   Shield,
+  ShieldAlert,
+  RefreshCw,
   Bell,
   Eye,
   EyeOff,
@@ -111,6 +113,35 @@ export function SettingsView() {
   const [autoApprove, setAutoApprove] = useState(false)
   const [isSavingAutoApprove, setIsSavingAutoApprove] = useState(false)
 
+  // === Drive link-access health (driveMembersOnly check) ===
+  // Reports whether Google Drive links produced by the app can actually be
+  // opened by humans (Super Admin / petugas) — see /api/drive/health.
+  const [driveHealth, setDriveHealth] = useState<{
+    configured: boolean
+    mode?: string
+    driveName?: string | null
+    linksAccessible: boolean | null
+    reason?: string
+    message?: string
+  } | null>(null)
+  const [isCheckingHealth, setIsCheckingHealth] = useState(false)
+
+  const checkDriveHealth = async () => {
+    setIsCheckingHealth(true)
+    try {
+      const res = await fetch('/api/drive/health', { cache: 'no-store' })
+      if (res.ok) {
+        setDriveHealth(await res.json())
+      } else {
+        setDriveHealth(null)
+      }
+    } catch {
+      setDriveHealth(null)
+    } finally {
+      setIsCheckingHealth(false)
+    }
+  }
+
   // Load reviewer settings
   useEffect(() => {
     if (currentUser?.role === 'Reviewer') {
@@ -153,6 +184,11 @@ export function SettingsView() {
         })
         // Reset dirty tracking — form now matches DB, nothing is modified yet.
         setDirtyFields(new Set())
+        // Cek status akses link Drive (restriksi "hanya anggota Shared Drive")
+        // — hanya relevan kalau Service Account sudah terpasang.
+        if (data.hasServiceAccountKey) {
+          checkDriveHealth()
+        }
         if (notifRes.ok) {
           const notifData = await notifRes.json()
           setNotifSettings({
@@ -190,6 +226,9 @@ export function SettingsView() {
       setConnectionStatus(data.connected ? 'connected' : 'disconnected')
       if (!data.connected) {
         showAlert(data.message || 'Koneksi gagal')
+      } else {
+        // Koneksi OK — muat ulang status akses link sekaligus.
+        checkDriveHealth()
       }
     } catch {
       setConnectionStatus('disconnected')
@@ -1207,6 +1246,64 @@ export function SettingsView() {
               onCheckedChange={handleToggleAutoCreate}
             />
           </div>
+
+          {/* === Status akses link Drive (driveMembersOnly) ===
+              Shared Drive yang membatasi akses "hanya anggota" membuat semua
+              link hasil kerja tidak bisa dibuka oleh akun manusia (Super Admin
+              & petugas) — hanya anggota drive + aplikasi (Service Account).
+              Banner ini memberi tahu admin cara membukanya. */}
+          {settings.hasServiceAccountKey && driveHealth && driveHealth.linksAccessible === false && (
+            <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-red-800 text-sm">
+              <div className="flex items-start gap-3">
+                <ShieldAlert className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold">Link Google Drive tidak bisa dibuka pengguna lain</p>
+                  <p className="mt-1 text-[13px] leading-relaxed">
+                    Shared Drive <strong>{driveHealth.driveName || 'ini'}</strong> mengaktifkan pembatasan
+                    <em> &ldquo;hanya anggota Shared Drive&rdquo;</em> — semua link hasil kerja (folder &amp; file) hanya bisa dibuka
+                    oleh anggota drive (mis. akun pembuat drive) dan oleh aplikasi ini. Akun lain, termasuk{' '}
+                    <strong>Super Admin &amp; petugas</strong>, akan melihat error <em>&ldquo;Can&apos;t access item&rdquo;</em> saat mengklik link.
+                  </p>
+                  <div className="mt-2.5 rounded-lg bg-white/70 border border-red-100 p-3">
+                    <p className="font-semibold text-[13px]">Cara membuka akses link (&plusmn;1 menit — oleh pengelola Shared Drive):</p>
+                    <ol className="list-decimal list-inside mt-1.5 space-y-1 text-[13px]">
+                      <li>Login Google Drive dengan akun pengelola Shared Drive (akun yang membuat/ memiliki akses Manager).</li>
+                      <li>Klik <strong>Shared drives</strong> di sisi kiri, pilih <strong>{driveHealth.driveName || 'drive ini'}</strong>.</li>
+                      <li>Klik nama drive di bagian atas &rarr; <strong>Pengaturan drive bersama</strong> (ikon roda gigi).</li>
+                      <li>Matikan <strong>&ldquo;Hanya anggota drive bersama yang dapat mengakses item di drive ini&rdquo;</strong>, lalu <strong>Selesai</strong>.</li>
+                    </ol>
+                    <p className="mt-1.5 text-[12px] text-red-700 leading-relaxed">
+                      Selama pembatasan aktif, isi folder tetap bisa dilihat <strong>di dalam aplikasi</strong> (tombol
+                      &ldquo;Lihat di aplikasi&rdquo; pada kartu tugas) karena aplikasi membaca lewat Service Account.
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-2.5 h-8 border-red-200 text-red-700 hover:bg-red-50"
+                    onClick={checkDriveHealth}
+                    disabled={isCheckingHealth}
+                  >
+                    {isCheckingHealth ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    Periksa ulang status akses
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {settings.hasServiceAccountKey && driveHealth && driveHealth.linksAccessible === true && (
+            <div className="p-3 bg-green-50 border border-green-200 rounded-xl text-green-800 text-sm flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+              <p className="text-[13px]">
+                Link Google Drive dapat dibuka oleh semua pengguna yang memiliki tautan.
+              </p>
+            </div>
+          )}
 
           {/* Warning when required config is missing — mode-aware */}
           {settings.driveAutoCreate && !settings.hasServiceAccountKey && (
