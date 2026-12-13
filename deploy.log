@@ -316,3 +316,14 @@ Verifikasi:
   verify-photographer-upload-fixed.png)
 - Production: link folder Drive valid (HTTP 200), assignedUsers parent
   sesuai kebijakan tahap (T1: UL only)
+
+=== DEPLOY: d2644e3 — fix drive upload 404 error surfacing ===
+Version: d15421f2-215e-4819-ab8d-7ecff29f150e
+Date: 2026-12-13 (local time)
+Changes:
+  - /api/drive/upload-url: Google 404 on session init → specific actionable error (driveAccessLost, HTTP 400, fail-fast)
+  - drive-folder-embed.tsx: session 404 error thrown immediately (no useless chunked fallback), specific message replaces generic "Koneksi error"
+Verification:
+  - GET /api/health → 200 OK
+  - POST /api/drive/upload-url (broken folder) → HTTP 400 + "Folder Google Drive tidak ditemukan (HTTP 404)..." ✓
+Root cause (user-side fix needed): Shared Drive 0AKO0Spyn13ozUk9PVA not accessible by SA — re-share required.
