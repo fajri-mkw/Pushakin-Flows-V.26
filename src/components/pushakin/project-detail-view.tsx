@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/select'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
-import { useAppStore, STAGES, ROLE_CONFIG, getRoleDisplayName, getStage2Dependency, isDivisionFolderId, getDivisionFromFolderId, DRIVE_DIVISIONS, PILIHAN_MAX_FILES } from '@/lib/store'
+import { useAppStore, STAGES, ROLE_CONFIG, getRoleDisplayName, getStage2Dependency, isDivisionFolderId, getDivisionFromFolderId, DRIVE_DIVISIONS, PILIHAN_MAX_FILES, FOLDER_ACCESS_DEFAULTS } from '@/lib/store'
 import { chunkedUploadFile } from '@/lib/chunked-upload'
 import { FileUpload } from '@/components/pushakin/file-upload'
 import { DriveFolderEmbed } from '@/components/pushakin/drive-folder-embed'
@@ -3548,10 +3548,40 @@ function TaskCard({
     return [...myParentFolders, ...accessibleOutputSubs]
   }
 
+  // === STAGE-AWARE UPLOAD DESTINATIONS (fix "photographer Tahap 1 melihat
+  // folder PASCA PRODUKSI") ===
+  // Tujuan upload sebuah tugas HARUS berasal dari folder tahapnya sendiri:
+  //   Tahap 1 (Produksi)        → PRODUKSI ('raw' + legacy 'public'/'private')
+  //   Tahap 2 (Pasca Produksi)  → 'revised'
+  //   Tahap 3 (Review)          → 'revised'
+  //   Tahap 4 (Publikasi)       → 'revised' (kebijakan T4 DL-only → tanpa
+  //                                tujuan upload, konsisten dgn petugasnya)
+  // Sumber kebenaran tunggal: FOLDER_ACCESS_DEFAULTS — kebijakan yang sama
+  // yang dipakai form inisiasi utk menyetel centang DL/UL Manager. Ini berlaku
+  // JUGA pada Mode Override Super Admin/Manager: memaksa menyelesaikan tugas
+  // Tahap 1 tidak boleh menawarkan "2. PASCA PRODUKSI" sebagai tujuan upload.
+  const taskStage = task.stage
+
+  // Resolve root folder type (PRODUKSI/PASCA PRODUKSI/...) dari logical folderId:
+  // parent → folderId === 'raw' | 'revised' | ...; subfolder/division/output →
+  // 'raw-photographer-...' dst. Folder kustom (custom-*) & folder deprecated
+  // tanpa kebijakan tahap (desain/lainnya/final) tidak terikat tahap → tetap
+  // tampil (centang DL/UL Manager tetap berlaku untuk folder tsb).
+  const isUploadFolderForTaskStage = (f: DriveFolder): boolean => {
+    const rootType = ['raw', 'revised', 'final', 'desain', 'lainnya', 'public', 'private']
+      .find(t => f.folderId === t || f.folderId.startsWith(t + '-'))
+    if (!rootType) return true // folder kustom → tidak terikat tahap
+    const stagePolicy = FOLDER_ACCESS_DEFAULTS[rootType]
+    if (!stagePolicy) return true // deprecated (desain/lainnya/final) → tidak terikat tahap
+    const entry = stagePolicy[taskStage]
+    return !!entry && entry.upload === true
+  }
+
   // Upload: tampilkan OUTPUT SUBFOLDERS milik user (Foto/, Video/, dll.)
   // Jika tidak ada output subfolder, tampilkan user subfolder
   // Jika tidak ada user subfolder, fallback ke parent folder yang manager centang UL
-  // Super Admin & Manager: akses penuh ke semua parent folder (Mode Override)
+  // Super Admin & Manager: akses penuh ke parent folder (Mode Override) —
+  // TAPI dibatasi pada folder tahap tugas ini (isUploadFolderForTaskStage)
   //
   // DIVISION-AWARE: with the new UMUM/PRIVATE structure a T1 worker's upload
   // destinations are the division OUTPUT folders (UMUM/Foto, PRIVATE/Foto, ...).
@@ -3561,14 +3591,18 @@ function TaskCard({
   const getUploadFolders = () => {
     const myUserId = currentUser?.id || ''
 
-    // Super Admin / Manager override — full access to all parent folders as upload destinations
+    // Super Admin / Manager override — semua parent folder tahap tugas ini
+    // sebagai tujuan upload (mis. tugas Tahap 1 → HANYA "1. PRODUKSI", bukan
+    // "2. PASCA PRODUKSI" milik editor Tahap 2).
     if (canManageProject) {
-      return visibleFolders.filter(f => !isSub(f))
+      return visibleFolders.filter(f => !isSub(f) && isUploadFolderForTaskStage(f))
     }
 
     // 1. Cari output subfolders (Foto/, Video/, dll.) milik user ini
     const myOutputSubs = visibleFolders.filter(f => {
       if (!isOutputSubfolder(f)) return false
+      // STAGE GUARD: folder output harus berada di pohon folder tahap tugas ini
+      if (!isUploadFolderForTaskStage(f)) return false
       // Match by assignedUsers userId with upload
       if (f.assignedUsers?.some((au: any) => au.userId === myUserId && au.upload)) return true
       return false
@@ -3586,6 +3620,7 @@ function TaskCard({
       const myPilihan = visibleFolders.filter(f =>
         isDivisionFolderId(f.folderId)
         && getDivisionFromFolderId(f.folderId) === 'pilihan'
+        && isUploadFolderForTaskStage(f)
         && f.assignedUsers?.some((au: any) => au.userId === myUserId && au.upload)
       )
       return [...myPilihan, ...myOutputSubs]
@@ -3594,6 +3629,8 @@ function TaskCard({
     // 2. Cari user-named subfolder milik user ini (fallback jika tidak ada output subfolders)
     const mySubfolders = visibleFolders.filter(f => {
       if (!isUserSubfolder(f)) return false
+      // STAGE GUARD: subfolder petugas harus berada di pohon folder tahap tugas ini
+      if (!isUploadFolderForTaskStage(f)) return false
       // Match by assignedUsers userId with upload
       if (f.assignedUsers?.some((au: any) => au.userId === myUserId && au.upload)) return true
       return false
@@ -3610,9 +3647,12 @@ function TaskCard({
       return mySubfolders
     }
 
-    // 3. Fallback: HANYA parent folder yang manager centang UL untuk user ini
+    // 3. Fallback: HANYA parent folder yang manager centang UL untuk user ini,
+    //    dan hanya yang sesuai tahap tugas ini (mis. tugas Tahap 1 → PRODUKSI saja,
+    //    jangan tampilkan "2. PASCA PRODUKSI" walaupun data centang UL menyimpang)
     return visibleFolders.filter(f => {
       if (isSub(f)) return false
+      if (!isUploadFolderForTaskStage(f)) return false
       // Hanya centang UL dari manager yang menentukan
       return f.assignedUsers?.some((au: any) => au.userId === myUserId && au.upload) || false
     })
