@@ -307,12 +307,24 @@ async function uploadFileToDrive(
   // happy path and works for most users/networks.
   // =========================================================================
   let directSessionUrl: string | null = null
+  // Session error captured from ATTEMPT 1. When the API reports the Drive
+  // folder/shared drive is inaccessible (HTTP 404 → driveAccessLost), we must
+  // NOT waste time on the chunked fallback (it will fail for the same reason)
+  // and must surface the specific, actionable message to the user.
+  let sessionError: Error | null = null
   try {
     directSessionUrl = await createUploadSession(file, folderId)
-  } catch {
+  } catch (err) {
     // Session creation failed (likely cold-isolate 500 or Google error).
     // Skip the direct path entirely and go straight to chunked fallback.
     directSessionUrl = null
+    sessionError = err instanceof Error ? err : new Error(String(err))
+    // Drive access lost (404 folder/drive not found) — retrying via the chunked
+    // path CANNOT succeed because it creates a session from the same endpoint.
+    // Fail fast with the actionable message from the API.
+    if (/HTTP 404|tidak ditemukan|driveAccessLost/i.test(sessionError.message)) {
+      throw sessionError
+    }
   }
 
   if (directSessionUrl) {
@@ -392,11 +404,28 @@ async function uploadFileToDrive(
       webViewLink: chunked.webViewLink,
       verified: true, // chunked path succeeded — verified by upload-complete
     }
-  } catch {
+  } catch (err) {
     // ============================================================
-    // Both paths failed. Final verification — the file may have landed
-    // from the first direct XHR attempt even though it reported an error.
+    // Both paths failed. Two distinct cases:
+    //
+    // 1. Drive access lost (404 on session creation): the chunked path failed
+    //    for the SAME reason as the direct path. Surface the API's actionable
+    //    message ("akses Service Account ke Shared Drive dicabut...") instead
+    //    of the generic "Koneksi error" message which misleadingly suggests
+    //    a transient network issue and advises "Buka di Tab Baru" — a link
+    //    that would ALSO show "folder not found" on Google Drive.
+    //
+    // 2. Genuine transient network error: final verification — the file may
+    //    have landed from the first direct XHR attempt even though it reported
+    //    an error.
     // ============================================================
+    const chunkedErr = err instanceof Error ? err.message : String(err)
+    if (sessionError && /HTTP 404|tidak ditemukan|driveAccessLost/i.test(sessionError.message)) {
+      throw sessionError
+    }
+    if (/HTTP 404|tidak ditemukan|driveAccessLost/i.test(chunkedErr)) {
+      throw new Error(chunkedErr)
+    }
     await sleep(2000)
     const verified = await checkFileExistsInFolder(folderId, file.name)
     if (verified) {

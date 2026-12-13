@@ -280,6 +280,23 @@ export async function POST(request: NextRequest) {
     if (!response.ok) {
       const errorText = await response.text()
       console.error('[UPLOAD-URL] Google API error:', response.status, errorText.substring(0, 300))
+      // 404 on session init almost always means the PARENT folder / shared drive
+      // is no longer accessible to the Service Account (drive deleted, SA removed
+      // as member, or folder deleted). Distinguish this from a transient network
+      // error so the frontend can show an actionable message instead of the
+      // misleading generic "Koneksi error saat upload".
+      if (response.status === 404) {
+        return NextResponse.json(
+          {
+            error:
+              'Folder Google Drive tidak ditemukan (HTTP 404). Kemungkinan akses Service Account ke Shared Drive telah dicabut atau folder dihapus. Hubungi Admin untuk memeriksa: Pengaturan → Test Koneksi Google Drive, lalu share ulang Shared Drive ke email Service Account.',
+            driveAccessLost: true,
+          },
+          // 400 (bukan 502) — kondisi ini permanen; retry sia-sia. Status 4xx
+          // juga membuat chunked-upload.ts gagal-cepat tanpa 5x percobaan ulang.
+          { status: 400 },
+        )
+      }
       return NextResponse.json(
         { error: `Gagal membuat sesi upload: HTTP ${response.status}` },
         { status: 502 },
