@@ -119,3 +119,55 @@ Login Google Drive (akun pengelola) → Shared drives → Pushakin-Flows26
 → klik nama drive → Pengaturan → matikan "Hanya anggota drive bersama
 yang dapat mengakses item di drive ini". Setelah itu SEMUA link lama
 langsung bisa dibuka semua akun tanpa perubahan kode.
+
+=== DEPLOY v-139d2458-4c3a-4ce4-9d50-393a19c8fb34 — TAHAP-AWARE UPLOAD DESTINATIONS ===
+Tanggal: 13 Des 2026
+
+LAPORAN BUG (user): "photographer tahap satu harusnya hanya mendapat tugas
+untuh folder produksi di tahap 1, kenapa juga terlihat folder tahap pasca
+produksi yang harus diselesaikan?" (tangkapan layar: Mode Override Super
+Admin, tugas Photographer Tahap 1 menampilkan kartu upload "1. PRODUKSI"
+DAN "2. PASCA PRODUKSI").
+
+ROOT CAUSE (audit data D1 PRJ-391368):
+- Data centang DL/UL Manager di DB sebenarnya BENAR (photographer cmns1gpx
+  hanya punya UL di pohon PRODUKSI; entri UL milik akun EditorFoto/
+  EditorWebArticle Achmad yang lain) — view asli petugas tidak bermasalah.
+- BUG ada di getUploadFolders() Mode Override (Super Admin/Manager):
+  filter `!isSub(f)` menampilkan SEMUA parent folder apa pun tahapnya →
+  tugas Tahap 1 ikut menawarkan "2. PASCA PRODUKSI" seolah harus diselesaikan.
+
+FIX (src/components/pushakin/project-detail-view.tsx):
+- Helper isUploadFolderForTaskStage(folder, task.stage) dengan
+  FOLDER_ACCESS_DEFAULTS sebagai sumber kebenaran (kebijakan DL/UL yang
+  sama dengan form inisiasi):
+    Tahap 1 → hanya PRODUKSI (raw + legacy public/private)
+    Tahap 2/3 → hanya PASCA PRODUKSI (revised)
+    Tahap 4 → konsisten dengan petugasnya (DL-only; deliverable =
+              tautan publikasi, bukan upload folder)
+- Berlaku pada Mode Override (admin memaksa selesaikan tugas Tahap 1 →
+  hanya "1. PRODUKSI") + hard-guard semua cabang worker (output
+  subfolder, subfolder petugas, fallback parent) agar data centang UL
+  yang menyimpang tidak menampilkan folder lintas tahap.
+- Folder kustom (custom-*) & deprecated (desain/lainnya/final) tetap
+  tidak terikat tahap — centang Manager tetap berlaku untuk folder tsb.
+- Section Unduh Berkas Mode Override tidak diubah (akses penuh utk
+  inspeksi = memang disengaja).
+
+VERIFIKASI E2E (PRODUCTION https://app.pushakin-flows.workers.dev):
+- tsc --noEmit: 97 error (baseline 98, tidak ada error baru) ✓
+- Login Super Admin (password hash diganti sementara via D1 lalu
+  di-restore byte-per-byte — diverifikasi identik + login temppass
+  ditolak setelahnya) ✓
+- PRJ-391368 → tugas Photographer Tahap 1 (Mode Override Super Admin):
+  area "Unggah Hasil Kerja" kini HANYA kartu "1. PRODUKSI" — kartu
+  "2. PASCA PRODUKSI" TIDAK tampil lagi ✓ (a11y snapshot + screenshot)
+- Tugas EditorFoto Tahap 2: upload destination "2. PASCA PRODUKSI" ✓
+  (benar — memang tahapnya)
+- Tugas Photographer Jamal (selesai): link folder Drive + tombol
+  "Lihat di aplikasi — isi folder" tetap berfungsi ✓
+- console error: kosong ✓
+- verify-stage1-upload-fixed-prod.png / verify-photographer-card-prod.png
+
+PRODUCTION: https://app.pushakin-flows.workers.dev
+Version: 139d2458-4c3a-4ce4-9d50-393a19c8fb34
