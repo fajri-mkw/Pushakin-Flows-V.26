@@ -113,7 +113,7 @@ export function ProjectDetailView() {
     completeTask, reviseTask, rejectReview, showAlert, showConfirm,
     updateProject, isEditProjectModalOpen, setIsEditProjectModalOpen,
     editProjectData, setEditProjectData,
-    isImpersonating, originalUser, addNotification, addSuratTugas
+    addNotification, addSuratTugas
   } = useAppStore()
 
   const project = projects.find(p => p.id === selectedProjectId)
@@ -181,12 +181,17 @@ export function ProjectDetailView() {
 
   const isManagerOrAdmin = currentUser ? ['Manager', 'Admin'].includes(currentUser.role) : false
   const isAdministratorOrAdmin = currentUser ? ['Administrator', 'Admin'].includes(currentUser.role) : false
-  // Super Admin retains full power even when impersonating a worker
-  const isAdminImpersonating = isImpersonating && originalUser?.role === 'Admin'
-  const canManageProject = isManagerOrAdmin || isAdminImpersonating
-  // Also grant admin-level access when Super Admin is impersonating
-  const effectiveIsManagerOrAdmin = isManagerOrAdmin || isAdminImpersonating
-  const effectiveIsAdministratorOrAdmin = isAdministratorOrAdmin || isAdminImpersonating
+  // IMPERSONATION MODE (faithful simulation): view permissions follow the
+  // IMPERSONATED user, NOT the original Super Admin. When a Super Admin
+  // impersonates a Photographer/Publisher, they see EXACTLY what that worker
+  // sees: only their own tasks, only their assigned Drive folders, and no
+  // manager action buttons (Ganti/Hapus Petugas, override mode, dll).
+  // Full manager/admin power returns once they stop impersonating
+  // ("Kembali ke Super Admin"). (User request: tampilan impersonasi harus
+  // sesuai tugas user yang ditunjuk saja.)
+  const canManageProject = isManagerOrAdmin
+  const effectiveIsManagerOrAdmin = isManagerOrAdmin
+  const effectiveIsAdministratorOrAdmin = isAdministratorOrAdmin
 
   const [copiedInfo, setCopiedInfo] = useState(false)
 
@@ -968,7 +973,11 @@ Pushakin Flows — Sistem Manajemen Produksi`
   }
 
   const handleTaskComplete = async (taskId: string, taskData: { link?: string; publishLinks?: PublishLink[] }) => {
-    const isSuperAdmin = currentUser?.role === 'Admin' || (isImpersonating && originalUser?.role === 'Admin')
+    // isAdminOverride follows the CURRENT (impersonated) user — when a Super
+    // Admin impersonates a worker, task completion behaves exactly like the
+    // worker completing their own task (file-upload requirements enforced,
+    // stage progression rules applied). This keeps the impersonation faithful.
+    const isSuperAdmin = currentUser?.role === 'Admin'
     const payload = {
       projectId: project.id,
       taskId,
@@ -2817,12 +2826,12 @@ Pushakin Flows — Sistem Manajemen Produksi`
           const Icon = config ? ICON_MAP[config.icon] : AlertCircle
 
           const isAssignedToMe = task.assignedTo === currentUser?.id
-          // Super Admin (Admin role): can act on ANY task regardless of stage.
-          // IMPORTANT: Also retain Super Admin power when impersonating a worker
-          // (originalUser.role === 'Admin'). Without this, the UI hides the
-          // action section when an Admin impersonates a publisher — even though
-          // the API still accepts the request via the X-User-Role header.
-          const isSuperAdmin = currentUser?.role === 'Admin' || (isImpersonating && originalUser?.role === 'Admin')
+          // Super Admin (role='Admin'): can act on ANY task regardless of stage.
+          // NOTE: impersonation is now FAITHFUL — when a Super Admin impersonates
+          // a worker, they see/act only on that worker's own tasks exactly like
+          // the worker would (no stage bypass, no override mode). This is so the
+          // impersonated view matches the real worker experience.
+          const isSuperAdmin = currentUser?.role === 'Admin'
           // Intra-stage dependency (Tahap 2): Editor (Template Sosial Media) diblokir
           // sampai Editor (Foto) selesai. Fast Production & Super Admin bypass-nya.
           const dep = getStage2Dependency(task, project.tasks)

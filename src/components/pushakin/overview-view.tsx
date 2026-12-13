@@ -128,8 +128,24 @@ export function OverviewView() {
     return true
   }
 
-  // All users see the same real-time project statistics
-  const visibleProjects = projects
+  // === Role-aware project visibility ===
+  // Manager/Admin (overseers) see ALL projects — they manage the pipeline.
+  // Regular workers (Photographer, Publisher, Editor, Reporter, dll.) only
+  // see the projects they are personally involved in: a task assigned to
+  // them OR they are the project's manager. This matches the "Tugas Saya"
+  // scope on the Dashboard, so a photographer's Statistik page reflects
+  // THEIR work only — not other users' projects.
+  // (User request: tampilan/halaman hanya sesuai tugas user yang login.)
+  const visibleProjects = useMemo(
+    () => {
+      if (!currentUser || isManager) return projects
+      return projects.filter(p =>
+        p.tasks.some(t => t.assignedTo === currentUser.id) ||
+        p.managerId === currentUser.id
+      )
+    },
+    [projects, currentUser, isManager]
+  )
 
   // Sort by most-recently-modified first (updatedAt DESC, createdAt DESC fallback)
   const targetProjects = useMemo(

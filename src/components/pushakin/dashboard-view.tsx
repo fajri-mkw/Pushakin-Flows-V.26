@@ -210,8 +210,15 @@ export function DashboardView() {
   const visibleProjects = useMemo(() => {
     const applySort = (arr: typeof projects) => [...arr].sort(sortComparator)
 
+    // Non-manager/admin users (Photographer, Publisher, Editor, dll.) are
+    // ALWAYS scoped to "Tugas Saya" — they can never browse other users'
+    // projects. Only Manager/Admin (Super Admin) can switch to the "Semua
+    // Project Pushakin" group. (User request: tampilan sesuai tugas user
+    // yang login saja — bukan semua halaman user lain.)
+    const effectiveProjectFilter = canManageProject ? projectFilter : 'mine'
+
     let result: typeof projects
-    if (projectFilter === 'mine' && currentUser) {
+    if (effectiveProjectFilter === 'mine' && currentUser) {
       let filtered = projects.filter(isProjectMine)
       // Apply task status sub-filter when in "mine" mode
       if (taskStatusFilter === 'pending') {
@@ -221,7 +228,7 @@ export function DashboardView() {
       }
       result = filtered
     } else {
-      // projectFilter === 'all' — "Semua Project Pushakin" group
+      // projectFilter === 'all' — "Semua Project Pushakin" group (Manager/Admin only)
       if (projectStatusFilter === 'pending') {
         result = projects.filter(p => p.currentStage !== 5)
       } else if (projectStatusFilter === 'completed') {
@@ -435,7 +442,10 @@ export function DashboardView() {
             </div>
           </div>
 
-          {/* Project Filter — "Semua Project Pushakin" parent group (Semua / Belum / Selesai) */}
+          {/* Project Filter — "Semua Project Pushakin" parent group (Semua / Belum / Selesai)
+              Manager/Admin ONLY — regular workers (Photographer, Publisher, Editor,
+              dll.) only see "Tugas Saya" so they cannot browse other users' projects. */}
+          {canManageProject && (
           <div className="flex flex-col gap-1">
             <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wider px-1 flex items-center gap-1">
               <FolderKanban className="w-3 h-3" />
@@ -489,6 +499,7 @@ export function DashboardView() {
               </Button>
             </div>
           </div>
+          )}
 
           {/* Task Status Sub-Filter — only visible when "Tugas Saya" is selected */}
           {projectFilter === 'mine' && (
@@ -732,7 +743,7 @@ export function DashboardView() {
                 Lihat Semua Tugas Saya
               </Button>
             )}
-            {(projectFilter === 'mine' && taskStatusFilter === 'all' || (projectFilter === 'all' && projectStatusFilter !== 'all')) && (
+            {canManageProject && (projectFilter === 'mine' && taskStatusFilter === 'all' || (projectFilter === 'all' && projectStatusFilter !== 'all')) && (
               <Button
                 variant="outline"
                 size="sm"
