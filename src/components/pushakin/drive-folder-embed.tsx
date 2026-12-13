@@ -735,8 +735,6 @@ export function DriveFolderEmbed({
     )
   }
 
-  const embedUrl = `https://drive.google.com/embeddedfolderview?folderId=${folderId}#list`
-
   const completedCount = uploadTasks.filter((t) => t.status === 'done').length
   const errorCount = uploadTasks.filter((t) => t.status === 'error').length
   const uploadingCount = uploadTasks.filter((t) => t.status === 'uploading').length
@@ -842,19 +840,79 @@ export function DriveFolderEmbed({
         </div>
       )}
 
-      {/* File list preview — shows up to 5 most recent files */}
-      {files.length > 0 && (
-        <div className="rounded-xl border border-stone-200 bg-white overflow-hidden">
-          <div className="px-3 py-2 bg-stone-50 border-b border-stone-200">
-            <p className="text-xs font-bold text-stone-600 uppercase tracking-wide">
-              File Terbaru di Folder
+      {/* === NATIVE FOLDER PREVIEW — replaces Google's embeddedfolderview iframe ===
+          Google deprecated/broke embeddedfolderview (their endpoint itself now
+          answers HTTP 500), so the old iframe rendered Google's "500. That's
+          an error" broken-robot page inside our UI. We now render the folder
+          contents ourselves from /api/drive/folder-files — the same live
+          Drive data the file-count badge uses, with zero dependency on
+          Google's embed infrastructure. */}
+      <div className="rounded-xl border border-stone-200 overflow-hidden bg-white">
+        <div className="px-3 py-2 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
+          <p className="text-xs font-bold text-stone-600 flex items-center gap-1.5 min-w-0">
+            <Folder className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
+            <span className="truncate">Pratinjau Folder Google Drive</span>
+            {isChecking && (
+              <Loader2 className="w-3 h-3 animate-spin text-stone-400 flex-shrink-0" />
+            )}
+          </p>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <span className="text-[10px] text-stone-400">{files.length} file</span>
+            <a
+              href={folderLink}
+              target="_blank"
+              rel="noreferrer"
+              className="text-[10px] font-medium text-green-700 hover:text-green-800 hover:underline flex items-center gap-1"
+              title="Buka folder asli di Google Drive"
+            >
+              <ExternalLinkIcon className="w-3 h-3" />
+              Buka folder asli
+            </a>
+          </div>
+        </div>
+
+        {isChecking && files.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-16 text-stone-400">
+            <Loader2 className="w-5 h-5 animate-spin" />
+            <p className="text-xs">Memuat isi folder…</p>
+          </div>
+        ) : error && files.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-1.5 py-14 px-4 text-center">
+            <AlertCircle className="w-5 h-5 text-amber-500" />
+            <p className="text-xs font-medium text-stone-600">
+              Gagal memuat daftar file
+            </p>
+            <p className="text-[10px] text-stone-400 max-w-full truncate">
+              {error}
+            </p>
+            <button
+              type="button"
+              onClick={() => checkFiles()}
+              className="mt-1 text-xs text-green-700 underline hover:text-green-800"
+            >
+              Coba lagi
+            </button>
+          </div>
+        ) : files.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-1.5 py-14 px-4 text-center">
+            <Folder className="w-7 h-7 text-stone-300" />
+            <p className="text-xs font-medium text-stone-500">
+              Belum ada file di folder ini
+            </p>
+            <p className="text-[10px] text-stone-400">
+              Klik <strong className="text-green-700">&quot;Buka di Drive&quot;</strong>{' '}
+              untuk mengunggah file pertama Anda.
             </p>
           </div>
-          <ul className="divide-y divide-stone-100 max-h-64 overflow-y-auto">
-            {files.slice(0, 5).map((f) => {
+        ) : (
+          <ul className="divide-y divide-stone-100 max-h-96 overflow-y-auto">
+            {files.map((f) => {
               const Icon = getFileIcon(f.name, f.mimeType)
               return (
-                <li key={f.id} className="px-3 py-2 flex items-center gap-3">
+                <li
+                  key={f.id}
+                  className="px-3 py-2.5 flex items-center gap-3 hover:bg-stone-50 transition-colors"
+                >
                   <Icon className="w-4 h-4 text-stone-400 flex-shrink-0" />
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-medium text-stone-700 truncate">
@@ -869,39 +927,16 @@ export function DriveFolderEmbed({
                     href={`https://drive.google.com/file/d/${f.id}/view`}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-stone-400 hover:text-indigo-600 flex-shrink-0"
-                    title="Buka file"
+                    className="text-stone-400 hover:text-green-700 flex-shrink-0"
+                    title="Buka file di Drive"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 </li>
               )
             })}
-            {files.length > 5 && (
-              <li className="px-3 py-2 text-center text-[10px] text-stone-400">
-                +{files.length - 5} file lainnya — klik &quot;Buka di Drive&quot; untuk melihat semua
-              </li>
-            )}
           </ul>
-        </div>
-      )}
-
-      {/* Embedded Drive folder view — read-only live preview */}
-      <div className="rounded-xl border border-stone-200 overflow-hidden bg-stone-50">
-        <div className="px-3 py-2 bg-white border-b border-stone-200 flex items-center justify-between">
-          <p className="text-xs font-bold text-stone-600 flex items-center gap-1.5">
-            <Folder className="w-3.5 h-3.5 text-amber-500" />
-            Pratinjau Folder Google Drive
-          </p>
-          <span className="text-[10px] text-stone-400">Live preview</span>
-        </div>
-        <iframe
-          src={embedUrl}
-          className="w-full"
-          style={{ height: '380px', border: 'none' }}
-          title={`Drive folder: ${folderLabel || 'folder'}`}
-          loading="lazy"
-        />
+        )}
       </div>
 
       {/* === IN-PAGE UPLOAD MODAL ===

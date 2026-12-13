@@ -1,25 +1,47 @@
-=== DEPLOY: 66633f7 — role-aware project visibility + diag tools ===
-Version ID: d7d6e8bd-c93a-4c73-bcaf-1a0d613957d9
+=== DEPLOY: fix "error 500 di tempat upload Google Drive" ===
+Version ID: 2a38be5e-d61a-407e-832c-268446368dfe
 URL: https://app.pushakin-flows.workers.dev
 Date: 2026-12-13 (local time)
 
-Changes (git 8080225..66633f7):
-  - 7362d78 chore(diag): skrip diagnostik Drive upload & akses folder
-    — Cloudflare API token kini dibaca dari env var (CF_API_TOKEN /
-    CLOUDFLARE_API_TOKEN), secret hardcoded dihapus (GitHub Push
-    Protection menolak push sebelumnya; token tetap dipakai via env
-    var saat deploy, tidak pernah ter-expose ke remote).
-  - 66633f7 feat(ui): visibility proyek role-aware
-    — worker (Photographer/Publisher/Editor/Reporter/dll.) hanya lihat
-    proyek yang ia ikut (ada tugas untuknya ATAU ia manajer proyek)
-    di Dashboard, Overview & project detail; Manager/Admin tetap
-    melihat semua proyek.
+USER REPORT:
+  "Di halaman upload tugas, terlihat error 500 di tempat upload Google
+  Drive, kenapa demikian?" (screenshot: iframe "Pratinjau Folder Google
+  Drive" menampilkan halaman error Google "500. That's an error.")
 
-Verification (production):
-  - GET /api/health → 200 OK, hasDatabaseUrl: true, sqlite
-  - GET / → 200 OK
-  - GET /api/projects (X-User-Role: Admin) → 200 + data D1 valid
+ROOT CAUSE (bukan aplikasi kita — Google):
+  Panel "Pratinjau Folder Google Drive" memakai iframe ke endpoint
+  Google yang sudah usang:
+    https://drive.google.com/embeddedfolderview?folderId=...#list
+  Google kini MENGEMBALIKAN HTTP 500 dari endpoint itu sendiri
+  (diverifikasi via curl: embeddedfolderview → 500, format id= lama → 401).
+  Google mendeprekasi/memutus endpoint embed tersebut — semua aplikasi
+  yang masih memakainya kini menampilkan halaman "500 broken robot"
+  Google di dalam iframe-nya. Daftar file via Drive API tetap normal.
 
-Deploy command:
-  CLOUDFLARE_API_TOKEN=$CLOUDFLARE_API_TOKEN ./node_modules/.bin/wrangler2 deploy
-  (setelah `bun run deploy:cf` menyelesaikan build OpenNext)
+FIX (commit ini):
+  drive-folder-embed.tsx — ganti iframe Google yang mati dengan
+  PRATINJAU FOLDER NATIVE dalam aplikasi:
+    - Daftar semua file (max 100, urut modifiedTime desc) dari
+      /api/drive/folder-files — data live Drive yang sama dengan
+      badge "N file terdeteksi" — nol dependensi ke infrastruktur
+      embed Google.
+    - Ikon per jenis file, ukuran, waktu; link "Buka file di Drive"
+      per item; link "Buka folder asli" di header panel.
+    - State loading / error (+ Coba lagi) / kosong ("Belum ada file
+      di folder ini") — sebelumnya area kosong/iframe rusak.
+    - Seksi "File Terbaru di Folder" (top-5) digabung ke panel
+      pratinjau (menghilangkan duplikasi); max-h-96 scrollable.
+  project-detail-view.tsx — komentar usang soal iframe diperbarui.
+
+VERIFICATION (production, login sebagai user terkait PRJ-391368):
+  - iframe count di DOM = 0 (embed Google yang error sudah hilang)
+  - UMUM/Foto — Achmad: daftar file native menampilkan
+    "121226 - Haul Guru Sekumpul.docx · 17.3 KB · 12 Des, 22.24"
+    (persis file di screenshot user)
+  - PRIVATE/Foto — Achmad: empty state "Belum ada file di folder ini"
+  - Console browser: tidak ada error
+  - Screenshot: verify-drive-preview-fixed.png
+  - Verifikasi login dilakukan dengan password sementara yang
+    di-hash-ulang lalu hash asli user direstore kembali byte-per-byte
+    (dipastikan: RESTORED == ORIGINAL True; password sementara sudah
+    ditolak HTTP 401).

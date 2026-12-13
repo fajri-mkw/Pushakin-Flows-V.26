@@ -3903,8 +3903,10 @@ function TaskCard({
 
                   The DriveFolderEmbed component:
                     1. Shows a live read-only preview of the assigned folder
-                       (iframe via embeddedfolderview).
-                    2. Polls /api/drive/folder-files every 20s to detect new files.
+                       (native in-app file list via /api/drive/folder-files —
+                       Google's embeddedfolderview iframe was removed because
+                       Google itself now returns HTTP 500 for it).
+                    2. Polls /api/drive/folder-files every 60s to detect new files.
                     3. Auto-checks the "Verifikasi Serah Terima" checkbox when ≥1
                        file is detected (so the petugas can't forget to mark done).
                     4. Stores the FOLDER link (not single file link) as
