@@ -437,16 +437,19 @@ export function CreateProjectView() {
   //   di bagian "Pembagian Tim & Penugasan" dan terhindar dari keliru lupa
   //   memilih petugas. Manager tetap bisa mengganti pilihan secara manual
   //   setelah auto-check — ref mencegah auto-check berulang kali.
-  // - PENTING: Auto-check DILEWATI saat Fast Track aktif. Fast Track hanya
-  //   menggunakan Tahap 4 (Publisher), sehingga auto-check Editor Tahap 2
-  //   akan menampilkan petugas yang tidak relevan di "Penugasan Petugas &
-  //   Kebutuhan Output" dan memicu validasi "Wajib pilih minimal 1 output"
-  //   yang memblokir submit. Ref di-reset saat Fast Track ON agar auto-check
-  //   bisa berjalan normal jika Fast Track dimatikan kembali.
+  // - PENTING: Auto-check DILEWATI saat Fast Track ATAU Fast Workflow aktif.
+  //   Fast Track hanya menggunakan Tahap 4 (Publisher), sedangkan Fast
+  //   Workflow tidak memiliki petugas Tahap 1-4 sama sekali — keduanya
+  //   menyembunyikan UI "Pembagian Tim & Penugasan". Auto-check Editor
+  //   Tahap 2 pada mode tersebut hanya mengisi selectedUsers secara tak
+  //   terlihat dan memicu validasi "Wajib pilih minimal 1 output" yang
+  //   memblokir submit tanpa bisa diisi (dropdown output per petugas tidak
+  //   dirender di mode tersebut). Ref di-reset saat mode ON agar auto-check
+  //   bisa berjalan normal jika mode dimatikan kembali.
   useEffect(() => {
-    // Fast Track aktif → skip auto-check, reset ref agar bisa auto-check
-    // lagi nanti jika Fast Track dimatikan.
-    if (isFastTrack) {
+    // Fast Track / Fast Workflow aktif → skip auto-check, reset ref agar
+    // bisa auto-check lagi nanti jika mode dimatikan.
+    if (isFastTrack || isFastWorkflow) {
       hasAutoCheckedFotoRef.current = false
       hasAutoCheckedTemplateRef.current = false
       return
@@ -494,7 +497,7 @@ export function CreateProjectView() {
         })
       }
     }
-  }, [enableFotoEditor, enableTemplateEditor, users, isFastTrack]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [enableFotoEditor, enableTemplateEditor, users, isFastTrack, isFastWorkflow]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fast Track cleanup: Saat Fast Track diaktifkan, hapus semua selectedUsers
   // untuk role yang BUKAN Tahap 4 (Publisher). Ini mencegah petugas Tahap 2
@@ -732,11 +735,18 @@ export function CreateProjectView() {
     // === Mandatory output selection per assigned worker ===
     // Every selected worker MUST have at least 1 output chosen from the
     // "Tambah output" dropdown so the personnel know exactly what to produce.
-    // PENTING: Saat Fast Track aktif, hanya worker Tahap 4 (Publisher) yang
+    // PENTING #1: Saat Fast Track aktif, hanya worker Tahap 4 (Publisher) yang
     // divalidasi. Worker Tahap 1-3 seharusnya sudah di-cleanup oleh useEffect
     // isFastTrack, tetapi defensive filter di sini memastikan validasi tidak
     // pernah memblokir submit karena worker non-Tahap-4 yang lolos.
-    {
+    // PENTING #2: Fast Workflow TIDAK memakai konsep output per petugas —
+    // tidak ada petugas Tahap 1-4 di mode ini. Output Fast Workflow diatur
+    // global lewat chip "Output" pada formulirnya (fwOutput) dan payload
+    // mengirim workerOutputs kosong, sehingga validasi ini DILEWATI sepenuhnya
+    // untuk Fast Workflow. Tanpa ini, sisa auto-check Editor Tahap 2 di
+    // selectedUsers (UI output per petugas tidak dirender di Fast Workflow)
+    // akan memblokir submit tanpa ada cara mengisinya.
+    if (!isFastWorkflow) {
       const workersMissingOutput: Array<{ name: string; role: string }> = []
       Object.entries(selectedUsers).forEach(([role, userIds]) => {
         // Fast Track: skip non-stage-4 workers (they are auto-skipped)
