@@ -29,6 +29,7 @@ import {
   AlertTriangle,
   Zap,
   Rocket,
+  ListChecks,
   ArrowRight,
   Users,
   UserCheck,
@@ -1036,6 +1037,11 @@ export function DashboardView() {
                         {project.isFastProduction && (
                           <Badge className="bg-teal-500 text-white text-[10px] px-1.5 py-0 border-0">
                             <Rocket className="h-2.5 w-2.5 mr-0.5" />FP
+                          </Badge>
+                        )}
+                        {project.isFastWorkflow && (
+                          <Badge className="bg-rose-500 text-white text-[10px] px-1.5 py-0 border-0">
+                            <ListChecks className="h-2.5 w-2.5 mr-0.5" />FW
                           </Badge>
                         )}
                         <Badge className={cn("text-xs", currentGradient.bg, "text-white border-0")}>

@@ -60,6 +60,7 @@ import {
   Loader2,
   Zap,
   SkipForward,
+  ListChecks,
   Rocket,
   RotateCcw,
   PenTool,
@@ -1736,6 +1737,11 @@ Pushakin Flows — Sistem Manajemen Produksi`
                 <Rocket className="h-3 w-3 mr-1" />FAST PRODUCTION
               </Badge>
             )}
+            {project.isFastWorkflow && (
+              <Badge className="bg-rose-500 text-white text-[10px] px-2 py-0.5 border-0 hidden lg:inline-flex">
+                <ListChecks className="h-3 w-3 mr-1" />FAST WORKFLOW
+              </Badge>
+            )}
           </div>
         </div>
       </div>
@@ -1832,6 +1838,11 @@ Pushakin Flows — Sistem Manajemen Produksi`
                   <Rocket className="h-3 w-3 mr-1" />FAST PRODUCTION
                 </Badge>
               )}
+              {project.isFastWorkflow && (
+                <Badge className="bg-rose-500 text-white text-[10px] px-2 py-0.5 ml-2 border-0">
+                  <ListChecks className="h-3 w-3 mr-1" />FAST WORKFLOW
+                </Badge>
+              )}
             </div>
           </div>
 
@@ -1873,6 +1884,11 @@ Pushakin Flows — Sistem Manajemen Produksi`
                   <Rocket className="h-2.5 w-2.5 mr-0.5" />FAST PRODUCTION
                 </Badge>
               )}
+              {project.isFastWorkflow && (
+                <Badge className="bg-rose-500 text-white text-[9px] px-1.5 py-0 border-0">
+                  <ListChecks className="h-2.5 w-2.5 mr-0.5" />FAST WORKFLOW — NON-PRODUKSI
+                </Badge>
+              )}
             </h3>
             <div className="hidden sm:flex items-center justify-between w-full relative">
               <div className="absolute left-0 top-1/2 -translate-y-1/2 w-full h-1 bg-stone-100 rounded-full z-0" />
@@ -1887,11 +1903,16 @@ Pushakin Flows — Sistem Manajemen Produksi`
                 }).length
                 const fastTrackSkipped = project.isFastTrack ? 3 : 0  // stages 1-3 skipped
                 const effectiveCompleted = Math.max(completedStagesCount, fastTrackSkipped)
+                // Fast Workflow (tugas non-produksi): progres dihitung dari rasio task
+                // selesai — semua task di stage 1, tahap produksi tidak berlaku.
+                const fwCompletedTasks = project.tasks.filter(t => t.status === 'completed').length
                 const progressPercent = project.isFastProduction
                   ? 100
-                  : project.currentStage === 5
-                    ? 100
-                    : (effectiveCompleted / 4) * 100
+                  : project.isFastWorkflow
+                    ? (fwCompletedTasks / Math.max(1, project.tasks.length)) * 100
+                    : project.currentStage === 5
+                      ? 100
+                      : (effectiveCompleted / 4) * 100
                 return project.isFastProduction ? (
                   <div 
                     className="absolute left-0 top-1/2 -translate-y-1/2 h-1 bg-teal-500 rounded-full z-0 transition-all duration-500" 
@@ -1899,7 +1920,10 @@ Pushakin Flows — Sistem Manajemen Produksi`
                   />
                 ) : (
                   <div 
-                    className="absolute left-0 top-1/2 -translate-y-1/2 h-1 bg-indigo-500 rounded-full z-0 transition-all duration-500" 
+                    className={cn(
+                      "absolute left-0 top-1/2 -translate-y-1/2 h-1 rounded-full z-0 transition-all duration-500",
+                      project.isFastWorkflow ? 'bg-rose-500' : 'bg-indigo-500'
+                    )}
                     style={{ width: `${progressPercent}%` }}
                   />
                 )
@@ -1911,19 +1935,25 @@ Pushakin Flows — Sistem Manajemen Produksi`
                 // We check actual task status (not just currentStage) because some projects may have
                 // reached a later stage while earlier tasks are still pending (edge case).
                 // Exception: Fast Track skips stages 1-3 (no tasks) → treat as "skipped/completed".
-                const isFastTrackSkipped = project.isFastTrack && stageNum >= 1 && stageNum <= 3
+                // Fast Workflow (non-produksi): tahap produksi 2-4 tidak berlaku → "skipped".
+                const isFastTrackSkipped = (project.isFastTrack && stageNum >= 1 && stageNum <= 3)
+                  || (project.isFastWorkflow && stageNum >= 2 && stageNum <= 4)
                 const stageTasks = stageNum < 5 ? project.tasks.filter(t => (ROLE_CONFIG[t.role]?.stage ?? t.stage) === stageNum) : []
                 const allStageTasksDone = stageTasks.length > 0 && stageTasks.every(t => t.status === 'completed')
                 const isCompleted = stageNum === 5
                   ? project.currentStage === 5
                   : isFastTrackSkipped
-                    ? project.currentStage >= 4  // skipped stages are "done" once project reaches stage 4+
+                    ? project.isFastWorkflow
+                      ? project.currentStage >= 5  // FW: tahap produksi "selesai" hanya saat project selesai
+                      : project.currentStage >= 4  // skipped stages are "done" once project reaches stage 4+
                     : allStageTasksDone
                 const isCurrent = stageNum === project.currentStage && !isCompleted
                 const isFastTracked = project.isFastTrack && stageNum >= 1 && stageNum <= 3
                 const isFastProduction = project.isFastProduction && stageNum >= 1 && stageNum <= 4
                 // Fast Production: stage 3 (Review) is auto-approved
                 const isFPAutoApproved = project.isFastProduction && stageNum === 3
+                // Fast Workflow: tahap produksi 2-4 tidak berlaku (tugas non-produksi)
+                const isFWSkipped = project.isFastWorkflow && stageNum >= 2 && stageNum <= 4
                 
                 // Fast Production: stages 1-4 are all "active" (teal), stage 3 is auto-approved, stage 5 is pending until all done
                 const isFPActive = isFastProduction && !isCompleted && !isFPAutoApproved
@@ -1944,15 +1974,17 @@ Pushakin Flows — Sistem Manajemen Produksi`
                             ? "bg-white border-teal-500 text-teal-600 shadow-md ring-4 ring-teal-50"
                             : isFastTracked && isCompleted
                               ? "bg-purple-500 border-purple-500 text-white"
-                              : isCompleted 
-                                ? "bg-emerald-500 border-emerald-500 text-white" 
-                                : isInProgress
-                                  ? "bg-amber-500 border-amber-500 text-white shadow-md ring-4 ring-amber-50"
-                                  : isCurrent 
-                                    ? "bg-white border-indigo-500 text-indigo-600 shadow-md ring-4 ring-indigo-50" 
-                                    : "bg-stone-50 border-stone-200 text-stone-400"
+                              : isFWSkipped
+                                ? "bg-stone-200 border-stone-200 text-stone-400"
+                                : isCompleted 
+                                  ? "bg-emerald-500 border-emerald-500 text-white" 
+                                  : isInProgress
+                                    ? "bg-amber-500 border-amber-500 text-white shadow-md ring-4 ring-amber-50"
+                                    : isCurrent 
+                                      ? "bg-white border-indigo-500 text-indigo-600 shadow-md ring-4 ring-indigo-50" 
+                                      : "bg-stone-50 border-stone-200 text-stone-400"
                     )}>
-                      {isFPAutoApproved ? <CheckCircle2 className="w-4 h-4" /> : isFastProduction && isCompleted ? <CheckCircle2 className="w-4 h-4" /> : isFastTracked && isCompleted ? <SkipForward className="w-4 h-4" /> : isCompleted ? <CheckCircle2 className="w-4 h-4" /> : isInProgress ? <Clock className="w-4 h-4" /> : stageNum}
+                      {isFPAutoApproved ? <CheckCircle2 className="w-4 h-4" /> : isFastProduction && isCompleted ? <CheckCircle2 className="w-4 h-4" /> : (isFastTracked || isFWSkipped) ? <SkipForward className="w-4 h-4" /> : isCompleted ? <CheckCircle2 className="w-4 h-4" /> : isInProgress ? <Clock className="w-4 h-4" /> : stageNum}
                     </div>
                     <span className={cn(
                       "absolute top-10 text-[10px] font-bold uppercase tracking-wider w-24 text-center",
@@ -1964,17 +1996,20 @@ Pushakin Flows — Sistem Manajemen Produksi`
                             ? "text-teal-600" 
                             : isFastTracked && isCompleted 
                               ? "text-purple-600" 
-                              : isCompleted 
-                                ? "text-emerald-700" 
-                                : isInProgress
-                                  ? "text-amber-700"
-                                  : isCurrent 
-                                    ? "text-indigo-700" 
-                                    : "text-stone-400"
+                              : isFWSkipped
+                                ? "text-stone-400"
+                                : isCompleted 
+                                  ? "text-emerald-700" 
+                                  : isInProgress
+                                    ? "text-amber-700"
+                                    : isCurrent 
+                                      ? "text-indigo-700" 
+                                      : "text-stone-400"
                     )}>
                       {STAGES[stageNum]}
                       {isFastProduction && isFPActive && <span className="block text-teal-400 text-[8px]">aktif</span>}
                       {isFastTracked && isCompleted && <span className="block text-purple-400 text-[8px]">skipped</span>}
+                      {isFWSkipped && <span className="block text-stone-300 text-[8px]">non-produksi</span>}
                       {isInProgress && <span className="block text-amber-500 text-[8px]">{completedInStage}/{stageTasks.length} selesai</span>}
                     </span>
                   </div>
@@ -3332,7 +3367,7 @@ Pushakin Flows — Sistem Manajemen Produksi`
 // Task Card Component
 interface TaskCardProps {
   task: Task
-  project: { id: string; title: string; currentStage: number; isFastProduction: boolean; executionTime?: string; driveFolders: DriveFolder[] }
+  project: { id: string; title: string; currentStage: number; isFastProduction: boolean; isFastWorkflow?: boolean; executionTime?: string; driveFolders: DriveFolder[] }
   config: { stage: number; type: string; icon: string } | undefined
   Icon: React.ElementType
   isCurrentStage: boolean
@@ -3762,9 +3797,16 @@ function TaskCard({
                     <SkipForward className="h-2.5 w-2.5 mr-0.5" />FAST TRACK
                   </Badge>
                 )}
+                {project.isFastWorkflow && (
+                  <Badge className="bg-rose-100 text-rose-600 border-rose-200 text-[9px] px-1.5 py-0">
+                    <ListChecks className="h-2.5 w-2.5 mr-0.5" />FAST WORKFLOW
+                  </Badge>
+                )}
               </h4>
               <div className="text-xs font-medium text-stone-500 mt-0.5">
-                Tahap {task.stage}: {STAGES[task.stage]}
+                {project.isFastWorkflow
+                  ? 'Tugas Non-Produksi — bukti diunggah ke folder EVIDENCES'
+                  : <>Tahap {task.stage}: {STAGES[task.stage]}</>}
               </div>
               {task.data?.fastTracked && (
                 <div className="flex items-center gap-1 text-[10px] text-purple-500 mt-1">

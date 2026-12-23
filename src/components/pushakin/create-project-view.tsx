@@ -62,7 +62,7 @@ const SCHEDULE_CONFLICT_WINDOW_HOURS = 3
 interface ScheduleConflict {
   projectId: string
   projectTitle: string
-  executionTime: string
+  executionTime?: string
   role: string
   stage: number
   // Status project: kalau 'completed' atau sudah Selesai (currentStage=5),
@@ -113,7 +113,7 @@ function findScheduleConflicts(
   projects: Array<{
     id: string
     title: string
-    executionTime: string
+    executionTime?: string
     currentStage: number
     tasks: Array<{ assignedTo: string; role: string; stage: number; status: string }>
   }>,
@@ -936,12 +936,15 @@ export function CreateProjectView() {
         // ==================================================================
         setDriveCreatingStatus('Membuat folder EVIDENCES di Google Drive...')
         try {
-          const fwUsersData = fwPetugas
-            .map(uid => {
+          // Data petugas Fast Workflow — role asli petugas dipertahankan
+          // agar penampilan task & surat tugas tetap konsisten.
+          interface FwUserData { role: string; userName: string; userId: string; stage: number }
+          const fwUsersData: FwUserData[] = fwPetugas
+            .map((uid): FwUserData | null => {
               const user = users.find(u => u.id === uid)
               return user ? { role: user.role, userName: user.name, userId: uid, stage: 1 } : null
             })
-            .filter((u): u is { role: string; userName: string; userId: string; stage: number } => u !== null)
+            .filter((u): u is FwUserData => u !== null)
 
           // Semua petugas: DL+UL penuh pada folder EVIDENCES — bisa melihat
           // folder induk & mengunggah bukti di subfoldernya sendiri.
@@ -1005,8 +1008,10 @@ export function CreateProjectView() {
                     // Subfolder logis: evidences-{role}-{userId}
                     const mappedSubs = subData.subfolders.map((f: { folderId: string; name: string; webViewLink: string }) => {
                       const logical = String(f.folderId)
-                      const userId = logical.startsWith('evidences-') ? logical.split('-').pop() || '' : ''
-                      const matchedUser = users.find(u => u.id === userId)
+                      // Cocokkan pemilik subfolder dengan akhiran '-{userId}' —
+                      // lebih andal daripada split('-') karena userId (UUID/cuid)
+                      // bisa mengandung tanda hubung sendiri.
+                      const matchedUser = users.find(u => logical.endsWith('-' + u.id))
                       return {
                         folderId: logical,
                         name: f.name,
@@ -2582,6 +2587,124 @@ export function CreateProjectView() {
                 Bukti/output yang harus diunggah petugas ke subfoldernya masing-masing di folder EVIDENCES.
               </p>
             </div>
+
+            {/* Pembagian Tugas — checklist multi-petugas (bisa centang lebih dari satu).
+                Hanya user dengan peran di ROLE_CONFIG (petugas produksi/non-produksi)
+                yang bisa ditugaskan — task Fast Workflow memakai role asli petugas
+                agar penampilan & surat tugas tetap konsisten. */}
+            <div className="bg-rose-50/40 border border-rose-200 rounded-2xl p-5">
+              <div className="flex items-center justify-between gap-2 mb-1 border-b border-rose-200 pb-2">
+                <div className="flex items-center gap-2">
+                  <ListChecks className="w-5 h-5 text-rose-600" />
+                  <h3 className="text-sm font-semibold text-stone-800">
+                    Pembagian Tugas — Checklist Petugas
+                  </h3>
+                </div>
+                <Badge className={
+                  fwPetugas.length > 0
+                    ? 'bg-rose-500 text-white text-[10px] px-2 py-0.5 border-0'
+                    : 'bg-stone-200 text-stone-500 text-[10px] px-2 py-0.5 border-0'
+                }>
+                  {fwPetugas.length} petugas dipilih
+                </Badge>
+              </div>
+              <p className="text-[11px] text-stone-500 mt-2 mb-3">
+                Centang <strong>satu atau beberapa</strong> petugas humas yang akan mengerjakan tugas ini —
+                semua petugas bekerja <strong>paralel</strong> dan masing-masing mendapat subfolder sendiri
+                di dalam folder EVIDENCES untuk mengunggah bukti.
+              </p>
+              {submitAttempted && fwPetugas.length === 0 && (
+                <div className="mb-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>Pilih minimal satu petugas untuk tugas Fast Workflow ini.</span>
+                </div>
+              )}
+              {(() => {
+                // Kelompokkan kandidat petugas per peran (ROLE_CONFIG order).
+                // Admin tidak termasuk (bukan petugas lapangan); role tanpa user dilewati.
+                const fwRoleGroups = Object.keys(ROLE_CONFIG)
+                  .map(role => ({ role, members: users.filter(u => u.role === role) }))
+                  .filter(g => g.members.length > 0)
+                if (fwRoleGroups.length === 0) {
+                  return (
+                    <div className="text-center py-6 bg-white/60 rounded-xl border border-dashed border-rose-200">
+                      <Users className="w-8 h-8 text-stone-300 mx-auto mb-2" />
+                      <p className="text-xs text-stone-400">Belum ada petugas yang dapat ditugaskan.</p>
+                    </div>
+                  )
+                }
+                const toggleFwPetugas = (userId: string, checked: boolean) => {
+                  setFwPetugas(prev =>
+                    checked ? [...prev, userId] : prev.filter(id => id !== userId)
+                  )
+                }
+                const allSelected = fwPetugas.length > 0 &&
+                  fwRoleGroups.every(g => g.members.every(m => fwPetugas.includes(m.id)))
+                return (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider">
+                        Pilih Semua / Hapus Semua
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 py-0 text-[10px] border-rose-300 text-rose-600 hover:bg-rose-50"
+                        onClick={() => setFwPetugas(allSelected ? [] : fwRoleGroups.flatMap(g => g.members.map(m => m.id)))}
+                      >
+                        {allSelected ? 'Hapus Semua' : 'Pilih Semua'}
+                      </Button>
+                    </div>
+                    {/* Daftar panjang di-scroll agar form tetap ringkas */}
+                    <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                      {fwRoleGroups.map(({ role, members }) => {
+                        const selectedInRole = members.filter(m => fwPetugas.includes(m.id)).length
+                        return (
+                          <div key={role} className={`rounded-xl border transition-all ${selectedInRole > 0 ? 'bg-white border-rose-300 shadow-sm' : 'bg-white/60 border-stone-200'}`}>
+                            <div className="flex items-center justify-between px-3 py-2 border-b border-stone-100">
+                              <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">
+                                {getRoleDisplayName(role)}
+                              </span>
+                              {selectedInRole > 0 && (
+                                <Badge className="bg-rose-100 text-rose-700 border-rose-200 text-[9px] px-1.5 py-0">
+                                  {selectedInRole}/{members.length}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="divide-y divide-stone-50">
+                              {members.map(user => {
+                                const isChecked = fwPetugas.includes(user.id)
+                                return (
+                                  <label
+                                    key={user.id}
+                                    className="flex items-center gap-2.5 px-3 py-2 cursor-pointer hover:bg-rose-50/50 transition-colors"
+                                  >
+                                    <Checkbox
+                                      checked={isChecked}
+                                      onCheckedChange={(checked) => toggleFwPetugas(user.id, checked === true)}
+                                    />
+                                    <div className="w-6 h-6 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center text-[10px] font-bold shrink-0">
+                                      {user.name.charAt(0).toUpperCase()}
+                                    </div>
+                                    <span className="text-xs font-medium text-stone-700 truncate flex-1 min-w-0">
+                                      {user.name}
+                                    </span>
+                                    {isChecked && (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                                    )}
+                                  </label>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })()}
+            </div>
           </div>
           )}
 
@@ -2699,7 +2822,8 @@ export function CreateProjectView() {
           </div>
           )}
 
-          {/* Team Assignment */}
+          {/* Team Assignment — mode produksi saja (Fast Workflow memakai checklist petugas sendiri) */}
+          {!isFastWorkflow && (
           <div>
             <div className="flex items-center gap-2 mb-4 border-b border-stone-200 pb-2">
               <Users className="w-5 h-5 text-indigo-600" />
@@ -2936,8 +3060,10 @@ export function CreateProjectView() {
               })}
             </div>
           </div>
+          )}
 
-          {/* Penugasan Petugas & Kebutuhan Output — Moved after Team Assignment for better UX */}
+          {/* Penugasan Petugas & Kebutuhan Output — mode produksi saja (Fast Workflow menyetel output global di formulirnya) */}
+          {!isFastWorkflow && (
           <div>
             <div className="flex items-center gap-2 mb-4 border-b border-stone-200 pb-2">
               <ClipboardList className="w-5 h-5 text-violet-600" />
@@ -3153,8 +3279,63 @@ export function CreateProjectView() {
               )
             })()}
           </div>
+          )}
 
-          {/* Folder Selection */}
+          {/* Folder Selection — mode produksi: pilih struktur folder; Fast Workflow: folder EVIDENCES otomatis */}
+          {isFastWorkflow ? (
+          <div className="bg-rose-50/40 border border-rose-200 rounded-2xl p-6">
+            <div className="flex items-center gap-3 mb-3 text-rose-900">
+              <Checkbox checked={driveConnected} disabled />
+              <div className="font-bold flex items-center gap-2">
+                <Folder className="w-5 h-5" />
+                <span>Otomatis Generate Folder EVIDENCES (Google Drive)</span>
+                {driveConnected ? (
+                  <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">DRIVE TERHUBUNG</span>
+                ) : (
+                  <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">DRIVE BELUM DIKONFIGURASI</span>
+                )}
+              </div>
+            </div>
+            <p className="text-sm text-rose-700 mb-3 ml-8">
+              ✓ Folder utama <strong>EVIDENCES (Bukti Tugas &amp; Dokumentasi)</strong> akan otomatis dibuat di Google Drive
+              saat tugas diinisiasi — menggantikan folder Produksi/Pasca Produksi.
+            </p>
+            <p className="text-xs text-rose-600/80 mb-2 ml-8">
+              Setiap petugas yang Anda centang di checklist otomatis mendapat subfolder sendiri di dalam EVIDENCES
+              untuk mengunggah bukti tugas (foto dokumentasi, absensi, notulen, dll). Semua petugas berhak melihat &amp; mengunduh
+              isi folder EVIDENCES.
+            </p>
+            {fwPetugas.length > 0 && (
+              <div className="ml-8 mb-2 p-3 rounded-xl bg-white/70 border border-rose-200">
+                <p className="text-[10px] font-bold text-rose-600 uppercase tracking-wider mb-2">
+                  Struktur folder yang akan dibuat
+                </p>
+                <div className="text-xs text-stone-600 font-mono leading-relaxed">
+                  <div className="flex items-center gap-1.5"><Folder className="w-3.5 h-3.5 text-rose-500 shrink-0" />{title.trim() || 'Judul Tugas'}/</div>
+                  <div className="pl-5 flex items-center gap-1.5"><Folder className="w-3.5 h-3.5 text-rose-500 shrink-0" />EVIDENCES/</div>
+                  {fwPetugas.map(uid => {
+                    const u = users.find(x => x.id === uid)
+                    return (
+                      <div key={uid} className="pl-9 flex items-center gap-1.5 text-stone-500">
+                        <span aria-hidden>└─</span> {u?.name || 'Petugas'}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+            {!driveConnected && (
+              <div className="mb-2 ml-8 p-3 bg-red-50 border border-red-200 rounded-lg">
+                <p className="text-sm text-red-800 font-medium">
+                  ⛔ Google Drive BELUM terhubung — Tugas TIDAK dapat diinisiasi.
+                </p>
+                <p className="text-xs text-red-700 mt-1">
+                  Hubungi <span className="font-medium">Super Admin</span> untuk mengonfigurasi Drive di menu Pengaturan → Google Drive.
+                </p>
+              </div>
+            )}
+          </div>
+          ) : (
           <div className="bg-indigo-50/40 border border-indigo-100 rounded-2xl p-6">
             <div className="flex items-center gap-3 mb-4 text-indigo-900">
               <Checkbox checked={driveConnected} disabled />
@@ -3460,6 +3641,7 @@ export function CreateProjectView() {
               )}
             </div>
           </div>
+          )}
 
           {/* Submit */}
           <div className="flex flex-col sm:flex-row items-center justify-end gap-4 pt-6 mt-4 border-t border-stone-200">
@@ -3482,12 +3664,18 @@ export function CreateProjectView() {
                 {isCreatingProject ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{driveCreatingStatus || 'Menginisiasi Proyek...'}</span>
+                    <span>{driveCreatingStatus || (isFastWorkflow ? 'Menginisiasi Tugas...' : 'Menginisiasi Proyek...')}</span>
                   </>
                 ) : !driveConnected ? (
                   <>
                     <AlertTriangle className="w-4 h-4" />
                     <span>Drive Belum Terhubung</span>
+                  </>
+                ) : isFastWorkflow ? (
+                  <>
+                    <ListChecks className="w-4 h-4" />
+                    <span>Inisiasi Tugas Fast Workflow</span>
+                    <span className="text-xs opacity-75">(Folder EVIDENCES)</span>
                   </>
                 ) : (
                   <>
