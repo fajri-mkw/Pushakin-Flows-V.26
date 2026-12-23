@@ -1,28 +1,43 @@
 Deploy log — Pushakin Flows (Cloudflare Workers)
 
-Terakhir: 2026-12-23
+Terakhir: 2026-12-23 (Asia/Makassar)
 PRODUCTION: https://app.pushakin-flows.workers.dev
-Version: 68654d65-0fbc-4c91-8dc4-41ba5c63c75e
-Commit: d7c89c0 feat(fast-workflow): mode keempat tugas non-produksi — Protokoler, MC Acara, dll
+Version: 5ee78fde-32cf-4324-991c-767a1b7ffbf2
+Commit: ff26c2c feat(fast-workflow): informasi tempat, waktu, unit pemohon & PIC pada form Fast Workflow
+Deploy sebelumnya: 68654d65-0fbc-4c91-8dc4-41ba5c63c75e (mode Fast Workflow live)
 
-Migrasi D1 v15 (sudah diterapkan remote):
-- ALTER TABLE projects ADD COLUMN isFastWorkflow BOOLEAN DEFAULT 0
-- db-sync SCHEMA_VERSION=15 akan menjaga konsistensi otomatis
+Update ini (informasi tempat dll pada mode Fast Workflow):
+- Form Fast Workflow kini punya section "Informasi Kegiatan & PIC":
+  Unit Pemohon, Tempat/Lokasi, Waktu Pelaksanaan (datetime-local),
+  Nama PIC, No. WhatsApp PIC — layout 2 kolom sama seperti mode produksi
+- Field opsional (Fast Workflow tetap cepat); requesterUnit kosong tetap
+  memakai default "Tugas Non-Produksi (Fast Workflow)"
+- Nilai tersimpan di kolom projects yang sudah ada (location,
+  executionTime, picName, picWhatsApp, requesterUnit) — TANPA migrasi D1
+- Data mengalir otomatis ke: detail proyek (kartu Tempat/Pelaksanaan/PIC),
+  kartu dashboard (lokasi + waktu), edit dialog, surat tugas PDF,
+  laporan PDF (user-reports), dan salin-info
+- Waktu pelaksanaan FW ikut dipakai: cek konflik jadwal petugas (±3 jam)
+  dan prefix tanggal nama folder Drive (buildProjectFolderName) — sama
+  seperti mode produksi
+- Notifikasi in-app + WA/email untuk task FW menyertakan "— Lokasi: …"
+  dan "— Waktu: …" (format Indonesia via formatTanggalIndonesia) agar
+  petugas langsung tahu tempat/jam bertugas
+- notification-service.ts: import date-utils murni (tanpa Prisma/zustand)
+  — aman untuk cold-start Worker
+- Fix kecil: PDF surat tugas tidak lagi menampilkan "Invalid Date" saat
+  executionTime kosong (guard isNaN pada formatDate/formatDateTime)
 
-Fast Workflow (mode keempat, tugas non-produksi):
-- Form inisiasi sederhana: judul + informasi tambahan logistik + jenis
-  kebutuhan + output + checklist multi-petugas (Pilih Semua/Hapus Semua)
-- Folder Drive utama: EVIDENCES (Bukti Tugas & Dokumentasi) dengan subfolder
-  per petugas terpilih (evidences-{role}-{userId})
-- Semua task dibuat paralel di stage 1; saat semua selesai project otomatis
-  maju ke stage 5 (Selesai) → muncul di Laporan Kegiatan (PDF/Excel)
-- Worker: inline dropzone tanpa pop-up, langsung ke subfolder EVIDENCES
-  miliknya, gate wajib upload minimal 1 file
-
-E2E diverifikasi di produksi (lalu dibersihkan):
-- POST /api/drive (folderTypes evidences) → folder asli dibuat
-- POST /api/drive/create-user-subfolders → 2 subfolder petugas
-- POST /api/projects isFastWorkflow → 2 task stage 1
-- PUT /api/tasks ×2 → stage 5 otomatis
-- GET /api/drive/folder-files EVIDENCES → listing normal
-- Test project + folder Drive uji dihapus/trashed setelah verifikasi
+E2E diverifikasi di dev lalu dibersihkan (seed 15 user demo):
+- Login Manager → form Tugas Baru → toggle Fast Workflow → 5 field baru
+  render & menerima input (fw-unit/fw-tempat/fw-waktu/fw-picName/fw-picWhatsApp)
+- POST /api/projects isFastWorkflow + info lengkap → HTTP 200; DB row
+  menyimpan requesterUnit/location/executionTime/picName/picWhatsApp
+- Notifikasi in-app: "… — Lokasi: Aula Utama Lantai 2 — Waktu: Selasa,
+  30 Juni 2026 08.30"
+- Detail proyek menampilkan TEMPAT/LOKASI, PELAKSANAAN, NAMA PIC,
+  WHATSAPP PIC, Pemohon; kartu dashboard menampilkan lokasi + waktu
+- PDF surat tugas berisi Lokasi/Waktu/PIC/Unit tanpa "Invalid Date"
+- Test project + surat + notifikasi dihapus setelah verifikasi
+- tsc --noEmit bersih (0 error); browser console 0 error
+- Verifikasi bundle live: chunk 1827 memuat fw-tempat/fw-waktu/fw-picWhatsApp
