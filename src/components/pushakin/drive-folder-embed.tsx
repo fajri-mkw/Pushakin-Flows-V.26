@@ -3,13 +3,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import {
   ExternalLink,
@@ -428,7 +421,7 @@ async function uploadFileToDrive(
     //    for the SAME reason as the direct path. Surface the API's actionable
     //    message ("akses Service Account ke Shared Drive dicabut...") instead
     //    of the generic "Koneksi error" message which misleadingly suggests
-    //    a transient network issue and advises "Buka di Tab Baru" — a link
+    //    a transient network issue and advises "Buka di Drive" — a link
     //    that would ALSO show "folder not found" on Google Drive.
     //
     // 2. Genuine transient network error: final verification — the file may
@@ -448,7 +441,7 @@ async function uploadFileToDrive(
       return { id: verified.id, name: verified.name, verified: true }
     }
     throw new Error(
-      'Koneksi error saat upload. File tidak terdeteksi di folder. Jika error berulang, gunakan tombol "Buka di Tab Baru" untuk upload via Google Drive langsung.',
+      'Koneksi error saat upload. File tidak terdeteksi di folder. Jika error berulang, gunakan tombol "Buka di Drive" di kanan atas untuk upload via Google Drive langsung.',
     )
   }
 }
@@ -492,8 +485,7 @@ export function DriveFolderEmbed({
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  // === Modal state ===
-  const [modalOpen, setModalOpen] = useState(false)
+  // === Upload state — INLINE (tanpa modal): zona unggah tampil langsung di halaman ===
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([])
   const [isDragOver, setIsDragOver] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -633,29 +625,12 @@ export function DriveFolderEmbed({
 
   // NO POLLING — eliminated to prevent Cloudflare Workers rate limit (1027).
   // Previously polled every 15s → 60s, but even 60s × 19 users × 8h = 9,120
-  // requests/day just for this modal. Users now manually click "Refresh" if
-  // they need to see new files from other team members.
+  // requests/day. Users now manually click "Refresh" if they need to see new
+  // files from other team members.
   //
   // The file list still auto-updates after the user's OWN upload completes
   // (the upload UI updates optimistically + checkFiles runs once on upload
   // success). Manual refresh is only needed to see files uploaded by OTHERS.
-  useEffect(() => {
-    if (!modalOpen || !folderId) return
-    // Single check on modal open — NO interval polling.
-    if (mountedRef.current) checkFiles(true)
-  }, [modalOpen, folderId, checkFiles])
-
-  // Reset upload state when modal closes
-  useEffect(() => {
-    if (!modalOpen) {
-      uploadCanceledRef.current = true
-      // Keep uploadTasks for a moment so the closing animation doesn't flash
-      // an empty list; clear after the dialog unmounts.
-      const t = setTimeout(() => setUploadTasks([]), 300)
-      return () => clearTimeout(t)
-    }
-    uploadCanceledRef.current = false
-  }, [modalOpen])
 
   // === Handle file selection (from input or drag-drop) ===
   // PILIHAN limits: filter file non-foto, batasi ke slot tersisa, lalu upload.
@@ -813,10 +788,9 @@ export function DriveFolderEmbed({
 
   const handleCompleteClick = useCallback(async () => {
     if (!onComplete) return
+    // If onComplete resolves without throwing, the project advances and the
+    // parent view refreshes — this card typically unmounts right after.
     await onComplete()
-    // If onComplete resolved without throwing, the project likely advanced
-    // and this card unmounts. Close the modal as a safety net.
-    setModalOpen(false)
   }, [onComplete])
 
   // Invalid folder — show mock-mode warning
@@ -893,18 +867,20 @@ export function DriveFolderEmbed({
             )}
             <span className="ml-1 hidden sm:inline">Refresh</span>
           </Button>
-          {/* === "Buka di Drive" — now opens an in-page modal (NOT a new tab) ===
-              The modal contains a drag-drop uploader + live folder preview +
-              the "Selesaikan & Serahkan" button, so petugas never has to
-              leave the page to mark the task done. */}
+          {/* === "Buka di Drive" — fallback alternatif, buka folder ASLI di tab baru ===
+              Zona unggah inline di bawah menangani upload normal langsung di
+              halaman; tombol ini untuk file sangat besar atau petugas yang
+              lebih nyaman dengan UI Google Drive sendiri. */}
           <Button
             type="button"
             size="sm"
-            onClick={() => setModalOpen(true)}
+            asChild
             className="h-7 px-3 text-xs bg-green-600 hover:bg-green-700 text-white gap-1.5"
           >
-            <UploadCloud className="w-3.5 h-3.5" />
-            Buka di Drive
+            <a href={folderLink} target="_blank" rel="noreferrer">
+              <UploadCloud className="w-3.5 h-3.5" />
+              Buka di Drive
+            </a>
           </Button>
         </div>
       </div>
@@ -920,10 +896,10 @@ export function DriveFolderEmbed({
               {maxFiles ? 'Pilih foto terbaik untuk berita' : 'Upload langsung via Google Drive'}
             </p>
             <p className="text-xs text-green-800 leading-relaxed">
-              Klik <strong>&quot;Buka di Drive&quot;</strong> di kanan atas. Jendela
-              upload akan muncul di halaman ini — seret file Anda, tunggu upload
-              selesai, lalu klik <strong>Selesaikan &amp; Serahkan</strong> langsung
-              di jendela tersebut. Tidak perlu pindah tab atau kembali ke halaman ini.
+              Seret file Anda langsung ke kotak unggah di bawah ini, atau klik
+              kotak untuk memilih file — tanpa pop-up. File langsung tersimpan
+              ke Google Drive dan terdeteksi otomatis. Setelah upload selesai,
+              klik <strong>Selesaikan &amp; Serahkan</strong> di bagian bawah.
             </p>
             {maxFiles && (
               <p className="mt-1.5 inline-block text-[11px] font-medium text-amber-800 bg-amber-100/70 border border-amber-200 rounded-lg px-2 py-1">
@@ -960,6 +936,165 @@ export function DriveFolderEmbed({
               Coba lagi
             </button>
           </div>
+        </div>
+      )}
+
+      {/* === IN-PAGE UPLOAD ZONE — tanpa pop-up ===
+          Dulu: tombol "Buka di Drive" membuka modal upload — petugas harus
+          klik dulu sebelum bisa menjatuhkan file. Kini zona unggah (seret-
+          lepas / klik untuk pilih) tampil LANGSUNG di halaman tugas sehingga
+          file bisa dijatuhkan begitu halaman terbuka. */}
+
+      {limitNotice && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
+          <p className="text-xs text-amber-800">{limitNotice}</p>
+        </div>
+      )}
+
+      {limitReached ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-center">
+          <Star className="w-8 h-8 mx-auto mb-2 text-amber-400" />
+          <p className="text-sm font-medium text-amber-900">
+            Batas {maxFiles ?? 6} foto sudah tercapai
+          </p>
+          <p className="text-xs text-amber-700 mt-1">
+            Hapus salah satu foto lewat tombol <strong>&times;</strong> pada slot
+            di bawah jika ingin mengganti pilihan Anda.
+          </p>
+        </div>
+      ) : (
+        <div
+          onDragOver={(e) => {
+            e.preventDefault()
+            setIsDragOver(true)
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={handleDrop}
+          onClick={() => fileInputRef.current?.click()}
+          className={cn(
+            'border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-colors',
+            isDragOver
+              ? 'border-green-500 bg-green-50'
+              : 'border-stone-300 hover:border-green-400 hover:bg-green-50/50',
+          )}
+        >
+          <UploadCloud className="w-8 h-8 mx-auto mb-2 text-stone-400" />
+          <p className="text-sm font-medium text-stone-700">
+            Seret file ke sini, atau{' '}
+            <span className="text-green-700 underline">klik untuk pilih file</span>
+          </p>
+          <p className="text-[10px] text-stone-400 mt-1">
+            {onlyImages
+              ? `Hanya file foto — maksimal ${maxFiles ?? 6} foto untuk berita`
+              : 'Mendukung semua jenis file (foto, video, dokumen) — tanpa batas ukuran'}
+          </p>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={onlyImages ? 'image/*' : undefined}
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) handleFilesSelected(e.target.files)
+              e.target.value = ''
+            }}
+          />
+        </div>
+      )}
+
+      {/* === Upload progress list — inline (dulu di dalam modal) === */}
+      {uploadTasks.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-bold text-stone-600 uppercase tracking-wide">
+              Status Upload
+            </p>
+            {(completedCount > 0 || errorCount > 0) && (
+              <p className="text-[10px] text-stone-500">
+                {completedCount} selesai · {errorCount} gagal
+                {uploadingCount > 0 && ` · ${uploadingCount} sedang upload`}
+              </p>
+            )}
+          </div>
+          <ul className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+            {uploadTasks.map((t) => {
+              const Icon = getFileIcon(t.file.name, t.file.type)
+              return (
+                <li
+                  key={t.id}
+                  className="flex items-center gap-3 p-2 rounded-lg border border-stone-200 bg-white"
+                >
+                  <Icon className="w-4 h-4 text-stone-400 flex-shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-stone-700 truncate">
+                        {t.file.name}
+                      </p>
+                      <span className="text-[10px] text-stone-400 flex-shrink-0">
+                        {formatFileSize(t.file.size)}
+                      </span>
+                    </div>
+                    {t.status === 'uploading' && (
+                      <div className="mt-1 flex items-center gap-2">
+                        <div className="flex-1 h-1.5 bg-stone-200 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-green-500 transition-all duration-200"
+                            style={{ width: `${t.progress}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-stone-500 w-9 text-right">
+                          {t.progress}%
+                        </span>
+                        {t.progress >= 100 && (
+                          <span className="text-[10px] text-stone-500 italic flex-shrink-0">
+                            memverifikasi...
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {t.status === 'done' && (
+                      <p className="text-[10px] text-green-600 flex items-center gap-1 mt-0.5">
+                        <CheckCircle2 className="w-3 h-3" />
+                        {t.verified
+                          ? 'Berhasil terupload (terverifikasi)'
+                          : 'Berhasil terupload'}
+                      </p>
+                    )}
+                    {t.status === 'error' && (
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <p className="text-[10px] text-red-600 flex items-center gap-1 truncate">
+                          <AlertCircle className="w-3 h-3 flex-shrink-0" />
+                          <span className="truncate">{t.error}</span>
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleRetryTask(t.id)}
+                          className="text-[10px] text-red-700 underline flex-shrink-0 hover:text-red-900"
+                        >
+                          Ulangi
+                        </button>
+                      </div>
+                    )}
+                    {t.status === 'pending' && (
+                      <p className="text-[10px] text-stone-400 mt-0.5">
+                        Menunggu giliran...
+                      </p>
+                    )}
+                  </div>
+                  {t.status === 'done' && (
+                    <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
+                  )}
+                  {t.status === 'uploading' && (
+                    <Loader2 className="w-4 h-4 text-green-500 animate-spin flex-shrink-0" />
+                  )}
+                  {t.status === 'error' && (
+                    <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
+                  )}
+                </li>
+              )
+            })}
+          </ul>
         </div>
       )}
 
@@ -1151,8 +1286,8 @@ export function DriveFolderEmbed({
               Belum ada file di folder ini
             </p>
             <p className="text-[10px] text-stone-400">
-              Klik <strong className="text-green-700">&quot;Buka di Drive&quot;</strong>{' '}
-              untuk mengunggah file pertama Anda.
+              Seret file Anda ke kotak unggah di atas untuk mengunggah file
+              pertama Anda.
             </p>
           </div>
         ) : (
@@ -1209,318 +1344,51 @@ export function DriveFolderEmbed({
       </div>
       )}
 
-      {/* === IN-PAGE UPLOAD MODAL ===
-          Replaces the old "open new tab to Google Drive" behavior.
-          Petugas can upload files AND click "Selesaikan & Serahkan" without
-          ever leaving this page. */}
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="sm:max-w-2xl max-h-[92vh] overflow-hidden flex flex-col gap-0 p-0">
-          <DialogHeader className="px-5 pt-5 pb-3 border-b border-stone-200">
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <Folder className="w-4 h-4 text-amber-500" />
-              Upload ke {folderLabel || 'Folder Drive'}
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Seret file ke kotak di bawah atau klik untuk memilih. File langsung
-              tersimpan ke Google Drive dan terdeteksi otomatis.
-            </DialogDescription>
-          </DialogHeader>
-
-          {/* Scrollable body */}
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-            {/* PILIHAN limit feedback — file bukan foto / kelebihan slot / penuh */}
-            {limitNotice && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
-                <p className="text-xs text-amber-800">{limitNotice}</p>
-              </div>
-            )}
-
-            {/* Drag-drop / file picker zone — untuk folder PILIHAN yang sudah
-                penuh, ganti zona dengan pemberitahuan + tautan hapus foto. */}
-            {limitReached ? (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-center">
-                <Star className="w-8 h-8 mx-auto mb-2 text-amber-400" />
-                <p className="text-sm font-medium text-amber-900">
-                  Batas {maxFiles ?? 6} foto sudah tercapai
-                </p>
-                <p className="text-xs text-amber-700 mt-1">
-                  Hapus salah satu foto di Google Drive jika ingin mengganti pilihan Anda.
-                </p>
-                <a
-                  href={folderLink}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 mt-3 text-xs font-medium text-amber-800 underline hover:text-amber-900"
-                >
-                  <ExternalLinkIcon className="w-3 h-3" />
-                  Buka folder PILIHAN di Drive
-                </a>
-              </div>
+      {/* === INLINE COMPLETION — "Selesaikan & Serahkan" ===
+          Dulu berada di footer modal upload. Kini tampil langsung di halaman:
+          tombol aktif begitu minimal 1 file terdeteksi di folder, sehingga
+          petugas bisa serah-terima segera setelah upload — tanpa scroll ke
+          bawah halaman atau pindah konteks. */}
+      {showCompleteButton && (
+        <div className="rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <div className="text-xs">
+            {fileCount > 0 ? (
+              <span className="text-green-700 font-medium flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                {fileCount} file terdeteksi — siap diserahkan
+              </span>
             ) : (
-            <div
-              onDragOver={(e) => {
-                e.preventDefault()
-                setIsDragOver(true)
-              }}
-              onDragLeave={() => setIsDragOver(false)}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className={cn(
-                'border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-colors',
-                isDragOver
-                  ? 'border-green-500 bg-green-50'
-                  : 'border-stone-300 hover:border-green-400 hover:bg-green-50/50',
-              )}
-            >
-              <UploadCloud className="w-8 h-8 mx-auto mb-2 text-stone-400" />
-              <p className="text-sm font-medium text-stone-700">
-                Seret file ke sini, atau{' '}
-                <span className="text-green-700 underline">klik untuk pilih file</span>
-              </p>
-              <p className="text-[10px] text-stone-400 mt-1">
-                {onlyImages
-                  ? `Hanya file foto — maksimal ${maxFiles ?? 6} foto untuk berita`
-                  : 'Mendukung semua jenis file (foto, video, dokumen) — tanpa batas ukuran'}
-              </p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept={onlyImages ? 'image/*' : undefined}
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files?.length) handleFilesSelected(e.target.files)
-                  e.target.value = ''
-                }}
-              />
-            </div>
+              <span className="text-amber-600 flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4" />
+                Upload minimal 1 file untuk mengaktifkan serah-terima
+              </span>
             )}
-
-            {/* Upload progress list */}
-            {uploadTasks.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold text-stone-600 uppercase tracking-wide">
-                    Status Upload
-                  </p>
-                  {(completedCount > 0 || errorCount > 0) && (
-                    <p className="text-[10px] text-stone-500">
-                      {completedCount} selesai · {errorCount} gagal
-                      {uploadingCount > 0 && ` · ${uploadingCount} sedang upload`}
-                    </p>
-                  )}
-                </div>
-                <ul className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                  {uploadTasks.map((t) => {
-                    const Icon = getFileIcon(t.file.name, t.file.type)
-                    return (
-                      <li
-                        key={t.id}
-                        className="flex items-center gap-3 p-2 rounded-lg border border-stone-200 bg-white"
-                      >
-                        <Icon className="w-4 h-4 text-stone-400 flex-shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-medium text-stone-700 truncate">
-                              {t.file.name}
-                            </p>
-                            <span className="text-[10px] text-stone-400 flex-shrink-0">
-                              {formatFileSize(t.file.size)}
-                            </span>
-                          </div>
-                          {t.status === 'uploading' && (
-                            <div className="mt-1 flex items-center gap-2">
-                              <div className="flex-1 h-1.5 bg-stone-200 rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-green-500 transition-all duration-200"
-                                  style={{ width: `${t.progress}%` }}
-                                />
-                              </div>
-                              <span className="text-[10px] text-stone-500 w-9 text-right">
-                                {t.progress}%
-                              </span>
-                              {t.progress >= 100 && (
-                                <span className="text-[10px] text-stone-500 italic flex-shrink-0">
-                                  memverifikasi...
-                                </span>
-                              )}
-                            </div>
-                          )}
-                          {t.status === 'done' && (
-                            <p className="text-[10px] text-green-600 flex items-center gap-1 mt-0.5">
-                              <CheckCircle2 className="w-3 h-3" />
-                              {t.verified
-                                ? 'Berhasil terupload (terverifikasi)'
-                                : 'Berhasil terupload'}
-                            </p>
-                          )}
-                          {t.status === 'error' && (
-                            <div className="mt-0.5 flex items-center justify-between gap-2">
-                              <p className="text-[10px] text-red-600 flex items-center gap-1 truncate">
-                                <AlertCircle className="w-3 h-3 flex-shrink-0" />
-                                <span className="truncate">{t.error}</span>
-                              </p>
-                              <button
-                                type="button"
-                                onClick={() => handleRetryTask(t.id)}
-                                className="text-[10px] text-red-700 underline flex-shrink-0 hover:text-red-900"
-                              >
-                                Ulangi
-                              </button>
-                            </div>
-                          )}
-                          {t.status === 'pending' && (
-                            <p className="text-[10px] text-stone-400 mt-0.5">
-                              Menunggu giliran...
-                            </p>
-                          )}
-                        </div>
-                        {t.status === 'done' && (
-                          <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
-                        )}
-                        {t.status === 'uploading' && (
-                          <Loader2 className="w-4 h-4 text-green-500 animate-spin flex-shrink-0" />
-                        )}
-                        {t.status === 'error' && (
-                          <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              </div>
-            )}
-
-            {/* Live folder file list */}
-            <div className="rounded-xl border border-stone-200 overflow-hidden">
-              <div className="px-3 py-2 bg-stone-50 border-b border-stone-200 flex items-center justify-between">
-                <p className="text-xs font-bold text-stone-600 flex items-center gap-1.5">
-                  <Folder className="w-3.5 h-3.5 text-amber-500" />
-                  File di Folder
-                  <Badge
-                    className={cn(
-                      'text-[10px] font-bold',
-                      fileCount > 0
-                        ? 'bg-green-100 text-green-700 border-green-200'
-                        : 'bg-stone-100 text-stone-500 border-stone-200',
-                    )}
-                  >
-                    {fileCount}
-                  </Badge>
-                </p>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => checkFiles()}
-                  disabled={isChecking}
-                  className="h-6 px-2 text-[11px] text-stone-600 hover:bg-stone-100"
-                >
-                  {isChecking ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-3 h-3" />
-                  )}
-                  Refresh
-                </Button>
-              </div>
-              <div className="max-h-40 overflow-y-auto bg-white">
-                {files.length === 0 ? (
-                  <p className="text-xs text-stone-400 text-center py-6">
-                    Belum ada file di folder ini
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-stone-100">
-                    {files.slice(0, 20).map((f) => {
-                      const Icon = getFileIcon(f.name, f.mimeType)
-                      return (
-                        <li
-                          key={f.id}
-                          className="px-3 py-1.5 flex items-center gap-2"
-                        >
-                          <Icon className="w-3.5 h-3.5 text-stone-400 flex-shrink-0" />
-                          <span className="text-xs text-stone-700 truncate flex-1">
-                            {f.name}
-                          </span>
-                          <span className="text-[10px] text-stone-400 flex-shrink-0">
-                            {formatFileSize(f.size)}
-                          </span>
-                        </li>
-                      )
-                    })}
-                    {files.length > 20 && (
-                      <li className="px-3 py-1.5 text-center text-[10px] text-stone-400">
-                        +{files.length - 20} file lainnya
-                      </li>
-                    )}
-                  </ul>
-                )}
-              </div>
-            </div>
-
-            {/* Fallback: open Drive in new tab (for very large files or if
-                the in-modal uploader has issues) */}
-            <div className="flex items-center justify-center gap-2 pt-1">
-              <a
-                href={folderLink}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-stone-500 hover:text-stone-700 underline"
-              >
-                <ExternalLinkIcon className="w-3 h-3" />
-                Buka Google Drive di tab baru (alternatif)
-              </a>
-            </div>
           </div>
-
-          {/* === Footer with "Selesaikan & Serahkan" ===
-              Only rendered when showCompleteButton is true (upload-type tasks).
-              The button activates as soon as ≥1 file is detected in the folder,
-              so the petugas can hand over immediately after uploading — without
-              closing the modal or navigating anywhere. */}
-          {showCompleteButton && (
-            <div className="border-t border-stone-200 bg-stone-50 px-5 py-3 flex items-center justify-between gap-3 flex-wrap">
-              <div className="text-xs">
-                {fileCount > 0 ? (
-                  <span className="text-green-700 font-medium flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4" />
-                    {fileCount} file terdeteksi — siap diserahkan
-                  </span>
-                ) : (
-                  <span className="text-amber-600 flex items-center gap-1.5">
-                    <AlertCircle className="w-4 h-4" />
-                    Upload minimal 1 file untuk mengaktifkan serah-terima
-                  </span>
-                )}
-              </div>
-              <Button
-                type="button"
-                disabled={!canComplete || isSubmitting}
-                onClick={handleCompleteClick}
-                className={cn(
-                  'gap-2 min-w-[180px] justify-center',
-                  canComplete && !isSubmitting
-                    ? 'bg-indigo-600 hover:bg-indigo-700 ring-2 ring-indigo-200 ring-offset-2'
-                    : 'bg-stone-200 text-stone-400 cursor-not-allowed shadow-none',
-                )}
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Memproses Serah Terima…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Selesaikan &amp; Serahkan</span>
-                    <ChevronRight className="w-4 h-4" />
-                  </>
-                )}
-              </Button>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+          <Button
+            type="button"
+            disabled={!canComplete || isSubmitting}
+            onClick={handleCompleteClick}
+            className={cn(
+              'gap-2 min-w-[180px] justify-center',
+              canComplete && !isSubmitting
+                ? 'bg-indigo-600 hover:bg-indigo-700 ring-2 ring-indigo-200 ring-offset-2'
+                : 'bg-stone-200 text-stone-400 cursor-not-allowed shadow-none',
+            )}
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Memproses Serah Terima…</span>
+              </>
+            ) : (
+              <>
+                <span>Selesaikan &amp; Serahkan</span>
+                <ChevronRight className="w-4 h-4" />
+              </>
+            )}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

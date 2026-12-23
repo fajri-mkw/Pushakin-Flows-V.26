@@ -4005,7 +4005,7 @@ function TaskCard({
                         <span>
                           {uploadedFilesCount > 0
                             ? <>File terdeteksi di folder Google Drive Anda. Centang verifikasi di bawah sudah otomatis aktif — silakan klik <strong>Selesaikan &amp; Serahkan</strong> untuk meneruskan ke tahap berikutnya.</>
-                            : <> <strong>Wajib upload minimal 1 file</strong> ke folder Google Drive di bawah ini sebelum Anda dapat menyelesaikan &amp; menyerahkan tugas. Klik tombol <strong>Buka di Drive</strong>, lalu upload file Anda langsung di Google Drive.</>}
+                            : <> <strong>Wajib upload minimal 1 file</strong> ke folder Google Drive di bawah ini sebelum Anda dapat menyelesaikan &amp; menyerahkan tugas. Seret file Anda langsung ke kotak unggah di bawah (atau klik kotak untuk memilih file) — tanpa pop-up.</>}
                         </span>
                       </div>
                     )}
