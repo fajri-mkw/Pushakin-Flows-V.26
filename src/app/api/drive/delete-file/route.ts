@@ -5,7 +5,7 @@ import { getCachedAccessToken } from '@/lib/drive-service'
 // ============================================================================
 // POST /api/drive/delete-file  { fileId }
 //
-// Moves a Drive file to trash via the Service Account.
+// Moves a Drive file to trash via the Service Account (PATCH trashed=true).
 //
 // WHY THIS EXISTS:
 // The shared drive restricts access to its members only, so petugas CANNOT
@@ -14,9 +14,9 @@ import { getCachedAccessToken } from '@/lib/drive-service'
 // manage the files — this endpoint lets the petugas delete a file from
 // inside the app so the workflow stays usable without Drive membership.
 //
-// DELETE on Drive v3 moves the file to the shared drive trash (permanently
-// only if the drive is configured that way). Trashed files no longer count
-// in /api/drive/folder-files (it filters trashed=false), so slots free up.
+// Trashing via PATCH trashed=true keeps the file recoverable in the shared
+// drive's trash (a shared-drive Manager can restore it) while immediately
+// freeing the slot — /api/drive/folder-files filters trashed=false.
 //
 // Subrequest budget: 1 settings read + 1 token (cached) + 1 delete = ~3.
 // ============================================================================
@@ -64,17 +64,38 @@ export async function POST(request: NextRequest) {
       settings.driveMode === 'folder' ? (settings.driveAdminEmail ?? undefined) : undefined,
     )
 
+    // =========================================================================
+    // PATCH trashed=true — NOT DELETE.
+    //
+    // WHY: on shared drives where Content Managers are restricted from
+    // deleting (a shared-drive admin setting), Google's DELETE endpoint
+    // returns a misleading 404 "File not found" — even for files the same
+    // token can successfully GET (verified live on the production shared
+    // drive: GET → 200, DELETE → 404). The route used to treat 404 as
+    // "already deleted — success", so the UI showed the file as deleted
+    // while it stayed in the folder forever (PILIHAN slots never freed).
+    //
+    // PATCH {trashed: true} moves the file to the shared-drive trash and
+    // WORKS under the same restriction (verified live: PATCH → 200, and the
+    // folder-files listing immediately drops the file because it queries
+    // trashed=false). Trashed files free their slot exactly like deleted
+    // ones, and a shared-drive Manager can still restore them from trash.
+    // =========================================================================
     const resp = await fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
       {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${accessToken}` },
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ trashed: true }),
       },
     )
 
-    // 204 = deleted; 404 = already gone (treat as success so the UI refreshes)
-    if (resp.status === 204 || resp.status === 404) {
-      return NextResponse.json({ success: true, fileId })
+    // 200/204 = trashed; 404 = already gone (treat as success so the UI refreshes)
+    if (resp.status === 200 || resp.status === 204 || resp.status === 404) {
+      return NextResponse.json({ success: true, fileId, trashed: true })
     }
 
     const errText = await resp.text().catch(() => '')
