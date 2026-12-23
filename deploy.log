@@ -1,71 +1,28 @@
-# Deploy Log — v-a6921ce3 (PILIHAN delete fix + inline upload rollout)
+Deploy log — Pushakin Flows (Cloudflare Workers)
 
-Tanggal: 2026-12-23 (Asia/Makassar)
-Produksi: https://app.pushakin-flows.workers.dev
-Versi: a6921ce3-4526-41ee-8407-de82e257d465
-Deploy sebelumnya: f10e3e70-d9dc-4f26-bc78-712a1f84882a (zona unggah inline)
-
-## Commit yang diterapkan
-
-- 51b72d6 refactor(upload): zona unggah inline tanpa pop-up — hapus modal
-  upload Drive (area seret-lepas / pilih file tampil langsung di halaman
-  tugas + tombol "Selesaikan & Serahkan" inline).
-- c06ff31 fix(drive): tombol hapus slot PILIHAN tidak menghapus file —
-  PATCH trashed=true menggantikan DELETE.
-
-## Bug produksi yang ditemukan & diperbaiki (delete slot PILIHAN)
-
-Gejala: tombol × pada slot menampilkan sukses, tetapi foto tetap ada di
-folder — slot tidak pernah terbebas.
-
-Akar masalah (diverifikasi langsung terhadap shared drive produksi dengan
-token Service Account yang sama):
-- GET    /drive/v3/files/{id} → 200 (file terlihat)
-- DELETE /drive/v3/files/{id} → 404 "File not found" (ditolak Google —
-  shared drive membatasi hard-delete oleh Content Manager)
-- PATCH  /drive/v3/files/{id} {trashed:true} → 200 — file keluar dari
-  listing folder-files (query trashed=false) → slot terbebas.
-
-Route lama memperlakukan 404 sebagai "sudah terhapus — sukses", jadi UI
-menampilkan sukses padahal file tidak terhapus. Kini route menggunakan
-PATCH trashed=true (200/204/404 tetap dianggap sukses); file masuk trash
-shared drive sehingga Manager masih bisa restore.
-
-## Verifikasi E2E PRODUKSI (login petugas fotografer, password hash
-di-restore byte-per-byte setelahnya — diverifikasi identik + login temppass
-ditolak setelahnya)
-
-Photographer Rahmi (user20) — proyek "Pembuatan Ucapan Hari Ibu 2026"
-(Tahap 1, folder PILIHAN nyata):
-- Area "Unggah Hasil Kerja" tampil INLINE tanpa pop-up: 3 zona unggah
-  (PILIHAN, UMUM/Text, PRIVATE/Text) — seret-lepas / klik pilih file.
-- Upload foto nyata via zona PILIHAN: "Berhasil terupload (terverifikasi)",
-  badge 0/6 → 1/6, thumbnail slot ter-render via proxy file-content.
-- Upload foto 2–6: badge hingga 6/6, 6 thumbnail slot ter-load.
-- Batas 6 klien: zona unggah PILIHAN diganti pesan "Batas 6 foto sudah
-  tercapai" + panduan hapus slot.
-- Batas 6 SERVER (dipanggil langsung): POST /api/drive/upload-url →
-  "Batas maksimal 6 foto di folder PILIHAN sudah tercapai (saat ini 6
-  file)" dengan limitReached:true.
-- Filter non-foto SERVER: POST dengan dokumen.txt → "Folder PILIHAN hanya
-  menerima file foto (file "dokumen.txt" bukan gambar)."
-- Filter non-foto KLIEN: file teks di-drop → "1 file dilewati — folder
-  PILIHAN hanya menerima file foto."
-- Hapus via tombol × slot: foto keluar, badge turun, slot terbebas
-  (juga diuji via API — semua foto uji dibersihkan, folder PILIHAN
-  kembali 0/6).
-- Konsol error: kosong.
-
-## Verifikasi E2E LOKAL (dev server, data salinan produksi)
-
-- Login Super Admin + photographer haitami (tahap 1) di PRJ-683196:
-  tujuan upload HANYA subfolder PRODUKSI miliknya (Foto/Text) — folder
-  "2. PASCA PRODUKSI" tidak tampil.
-- Login photographer achmadmagfur di PRJ-244634 (struktur division baru):
-  urutan tujuan upload = PILIHAN (0/6, grid 6 slot) → UMUM/Audio,
-  UMUM/Foto, PRIVATE/Audio, PRIVATE/Foto — tanpa folder pasca produksi.
-- tsc --noEmit: 97 error (baseline lama; tidak ada error baru di file
-  yang diubah).
-
+Terakhir: 2026-12-23
 PRODUCTION: https://app.pushakin-flows.workers.dev
-Version: a6921ce3-4526-41ee-8407-de82e257d465
+Version: 68654d65-0fbc-4c91-8dc4-41ba5c63c75e
+Commit: d7c89c0 feat(fast-workflow): mode keempat tugas non-produksi — Protokoler, MC Acara, dll
+
+Migrasi D1 v15 (sudah diterapkan remote):
+- ALTER TABLE projects ADD COLUMN isFastWorkflow BOOLEAN DEFAULT 0
+- db-sync SCHEMA_VERSION=15 akan menjaga konsistensi otomatis
+
+Fast Workflow (mode keempat, tugas non-produksi):
+- Form inisiasi sederhana: judul + informasi tambahan logistik + jenis
+  kebutuhan + output + checklist multi-petugas (Pilih Semua/Hapus Semua)
+- Folder Drive utama: EVIDENCES (Bukti Tugas & Dokumentasi) dengan subfolder
+  per petugas terpilih (evidences-{role}-{userId})
+- Semua task dibuat paralel di stage 1; saat semua selesai project otomatis
+  maju ke stage 5 (Selesai) → muncul di Laporan Kegiatan (PDF/Excel)
+- Worker: inline dropzone tanpa pop-up, langsung ke subfolder EVIDENCES
+  miliknya, gate wajib upload minimal 1 file
+
+E2E diverifikasi di produksi (lalu dibersihkan):
+- POST /api/drive (folderTypes evidences) → folder asli dibuat
+- POST /api/drive/create-user-subfolders → 2 subfolder petugas
+- POST /api/projects isFastWorkflow → 2 task stage 1
+- PUT /api/tasks ×2 → stage 5 otomatis
+- GET /api/drive/folder-files EVIDENCES → listing normal
+- Test project + folder Drive uji dihapus/trashed setelah verifikasi
