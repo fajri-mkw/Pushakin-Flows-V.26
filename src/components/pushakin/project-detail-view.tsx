@@ -28,6 +28,7 @@ import { useAppStore, STAGES, ROLE_CONFIG, getRoleDisplayName, getStage2Dependen
 import { chunkedUploadFile } from '@/lib/chunked-upload'
 import { FileUpload } from '@/components/pushakin/file-upload'
 import { DriveFolderEmbed } from '@/components/pushakin/drive-folder-embed'
+import { SourceFilesGallery } from '@/components/pushakin/source-files-gallery'
 import { FolderProofPreview, extractFolderIdFromUrl } from '@/components/pushakin/folder-proof-preview'
 import { 
   ArrowLeft, 
@@ -2876,6 +2877,7 @@ Pushakin Flows — Sistem Manajemen Produksi`
               onCancelRevision={() => setRevisionTaskId(null)}
               isRevising={revisionTaskId === task.id}
               visibleFolders={visibleFolders}
+              allFolders={normalizedDriveFolders}
               publishLinks={currentTaskPublishLinks[task.id] || []}
               onAddPublishLink={() => addPublishLink(task.id)}
               onRemovePublishLink={(linkId) => removePublishLink(task.id, linkId)}
@@ -3351,6 +3353,12 @@ interface TaskCardProps {
   onCancelRevision: () => void
   isRevising: boolean
   visibleFolders: DriveFolder[]
+  /** SEMUA folder proyek (normalizedDriveFolders) — dipakai getDownloadFolders
+   * untuk menghitung seluruh subtree di bawah parent ber-DL. Di Google Drive
+   * nyata, centang DL pada parent memberi akses browsing ke SEMUA subfolder
+   * di bawahnya — jadi galeri unduhan harus mencerminkan itu, bukan subset
+   * yang terfilter role. */
+  allFolders: DriveFolder[]
   publishLinks: PublishLink[]
   onAddPublishLink: () => void
   onRemovePublishLink: (linkId: string) => void
@@ -3365,7 +3373,7 @@ function TaskCard({
   task, project, config, Icon, isCurrentStage, isAssignedToMe, canActOnTask,
   isMyActiveTask, isBlockedByDependency, waitingForDisplayName, canManageProject, currentUser, inputValue, setInputValue,
   isVerified, setIsVerified, onComplete, onReject, onRevision, onCancelRevision, isRevising,
-  visibleFolders, publishLinks, onAddPublishLink, onRemovePublishLink, onUpdatePublishLink, onFileUploaded,
+  visibleFolders, allFolders, publishLinks, onAddPublishLink, onRemovePublishLink, onUpdatePublishLink, onFileUploaded,
   onReassignPetugas, onRemovePetugas, currentAssigneeName
 }: TaskCardProps) {
   // Hooks must run before any early return (Rules of Hooks).
@@ -3504,16 +3512,26 @@ function TaskCard({
     return f.parentFolderId && f.folderId.includes('-output-')
   }
 
-  // Download: tampilkan PARENT FOLDER yang manager centang DL untuk user ini
-  // Serta OUTPUT SUBFOLDERS (Foto/, Video/) dari folder parent yang user punya akses DL,
-  // agar petugas tahap berikutnya bisa langsung membuka folder output yang dibutuhkan.
-  // Super Admin & Manager: akses penuh ke semua parent folder (Mode Override)
+  // Download: sumber berkas untuk petugas tugas ini.
+  // Dulu: hanya tombol "Buka X" yang membuka folder Google Drive di tab baru.
+  // Kini: daftar folder ini menjadi sumber galeri inline (SourceFilesGallery)
+  // sehingga petugas melihat & mengunduh isi folder TANPA membuka Drive.
+  //
+  // Yang diikutkan:
+  // 1. Parent folder yang manager centang DL untuk user ini.
+  // 2. SEMUA subfolder di bawah parent ber-DL (folder petugas HS_*, divisi
+  //    UMUM/PRIVATE/PILIHAN, dan output Foto/Video) — dihitung dengan walk-up
+  //    rantai parentFolderId (maks 4 hop) ke parent yang ber-DL. Sebelumnya
+  //    hanya output subfolder yang diikutkan sehingga file yang diunggah langsung
+  //    ke subfolder petugas (legacy) tidak pernah muncul untuk tahap berikutnya.
+  // Manager/Super Admin: semua folder (Mode Override) — galeri menyembunyikan
+  // wadah kosong otomatis sehingga tidak menimbulkan kebisingan.
   const getDownloadFolders = () => {
     const myId = currentUser?.id || ''
 
-    // Super Admin / Manager override — full access to all parent folders + output subfolders
+    // Super Admin / Manager override — akses penuh ke semua folder proyek.
     if (canManageProject) {
-      return visibleFolders.filter(f => !isUserSubfolder(f))
+      return allFolders
     }
 
     // 1. Parent folders where manager centang DL for this user
@@ -3522,22 +3540,23 @@ function TaskCard({
       return f.assignedUsers?.some((au: any) => au.userId === myId && au.download) || false
     })
 
-    // 2. Output subfolders (Foto/, Video/) inside parent folders where user has DL
-    //    This lets Tahap 2 editors directly open a worker's Foto/ folder without
-    //    navigating through the HS_ user subfolder in Google Drive.
-    //
-    //    DIVISION-AWARE: output folders may be nested one level deeper in the new
-    //    structure (Foto → UMUM division → HS_ user folder → PRODUKSI), so we walk
-    //    UP the parentFolderId chain until we reach a top-level folder.
+    // 2. SEMUA subfolder di bawah parent ber-DL — dihitung dari allFolders
+    //    (bukan visibleFolders yang terfilter role), karena di Google Drive
+    //    nyata DL pada parent = hak membrowse seluruh subtree di bawahnya
+    //    (termasuk folder petugas lain). Inilah yang membuat galeri
+    //    "hasil tahap sebelumnya" memuat folder Foto/Video milik petugas
+    //    sebelumnya tanpa membuka Drive satu per satu.
+    //    Struktur menyarangkan output lebih dalam: Foto → divisi → HS_ user
+    //    folder → parent, jadi walk-up sampai 4 hop.
     const myParentFolderIds = new Set(myParentFolders.map(f => f.folderId))
-    const accessibleOutputSubs = visibleFolders.filter(f => {
-      if (!isOutputSubfolder(f)) return false
-      // Walk up the parent chain (max 4 hops: output → division → user sub →
-      // top-level) looking for a top-level folder the user has DL on.
+    const accessibleSubs = allFolders.filter(f => {
+      if (!isSub(f)) return false
+      // Walk up the parent chain (max 4 hops) looking for a top-level folder
+      // the user has DL on.
       let ancestorId: string | null | undefined = f.parentFolderId
       for (let hop = 0; hop < 4 && ancestorId; hop++) {
         if (myParentFolderIds.has(ancestorId)) return true
-        const ancestor = visibleFolders.find(us => us.folderId === ancestorId)
+        const ancestor = allFolders.find(us => us.folderId === ancestorId)
         ancestorId = ancestor?.parentFolderId
       }
       // Fallback: check by folderId prefix (legacy)
@@ -3545,7 +3564,7 @@ function TaskCard({
       return parentType && myParentFolderIds.has(parentType)
     })
 
-    return [...myParentFolders, ...accessibleOutputSubs]
+    return [...myParentFolders, ...accessibleSubs]
   }
 
   // === STAGE-AWARE UPLOAD DESTINATIONS (fix "photographer Tahap 1 melihat
@@ -3922,37 +3941,22 @@ function TaskCard({
               </div>
             ) : (
               <>
-                {/* Download Section */}
+                {/* Download Section — GALERI INLINE (ganti tombol "Buka X") */}
                 {showDownloadSection && (
                   <div className="mb-4 bg-indigo-50/50 p-5 rounded-2xl border border-indigo-100">
                     <div className="flex items-center gap-2 mb-3">
                       <Download className="w-5 h-5 text-indigo-600" />
-                      <h5 className="text-sm font-bold text-stone-800">Unduh Berkas (Download)</h5>
+                      <h5 className="text-sm font-bold text-stone-800">Unduh Berkas (Galeri Hasil Tahap Sebelumnya)</h5>
                     </div>
                     <p className="text-xs text-stone-600 mb-4 leading-relaxed">
-                      {"Akses folder di bawah ini untuk mengambil/mengunduh berkas yang tersedia untuk Anda sesuai izin dari Manager."}
+                      Semua berkas dari petugas tahap sebelumnya tampil langsung di bawah ini sebagai galeri —
+                      tidak perlu membuka Google Drive di tab baru. Jumlah file tiap folder terlihat pada
+                      badgenya; folder yang berisi dibuka otomatis; setiap foto punya tombol unduh sendiri.
                     </p>
-                    <div className="flex flex-wrap gap-3">
-                      {getDownloadFolders().length === 0 ? (
-                        <span className="text-xs text-red-500 font-medium italic">
-                          Anda tidak memiliki akses ke folder yang sesuai untuk tahapan ini.
-                        </span>
-                      ) : (
-                        getDownloadFolders().map(folder => (
-                          <Button
-                            key={`dl-${folder.id}`}
-                            variant="outline"
-                            asChild
-                            className="gap-2"
-                          >
-                            <a href={folder.link} target="_blank" rel="noreferrer">
-                              <Folder className="w-4 h-4" />
-                              <span>Buka {formatFolderLabel(folder)}</span>
-                            </a>
-                          </Button>
-                        ))
-                      )}
-                    </div>
+                    <SourceFilesGallery
+                      folders={getDownloadFolders()}
+                      getLabel={formatFolderLabel}
+                    />
                   </div>
                 )}
 

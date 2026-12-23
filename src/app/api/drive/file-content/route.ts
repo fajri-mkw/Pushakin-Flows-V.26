@@ -23,12 +23,15 @@ import { getCachedAccessToken } from '@/lib/drive-service'
 //
 // Subrequest budget: 1 token (cached) + 1 metadata + 1 media = ~3.
 //
-// Size guard: files > 64 MB are refused (Cloudflare Workers memory limit is
-// 128 MB; we keep a wide safety margin). Large videos should be opened via
-// Google Drive itself (by drive members).
+// STREAMING: the media bytes are passed straight through (Response body)
+// instead of being buffered via arrayBuffer(). Cloudflare Workers can stream
+// arbitrarily large responses, but CANNOT buffer >128MB in isolate memory —
+// the old arrayBuffer() approach forced a 64MB cap that blocked petugas from
+// downloading large video hasil kerja through the app. Streaming removes
+// that cap while keeping <img> thumbnails working exactly the same.
 // ============================================================================
 
-const MAX_BYTES = 64 * 1024 * 1024 // 64 MB
+const MAX_BYTES = 2 * 1024 * 1024 * 1024 // 2 GB sanity cap
 
 interface DriveSettingsRow {
   driveServiceAccountKey: string | null
@@ -107,12 +110,16 @@ export async function GET(request: NextRequest) {
 
     if (meta.size && Number(meta.size) > MAX_BYTES) {
       return NextResponse.json(
-        { error: 'File terlalu besar untuk pratinjau di aplikasi (maks 64 MB). Buka via Google Drive.' },
+        { error: 'File terlalu besar untuk diunduh via aplikasi (maks 2 GB). Buka via Google Drive.' },
         { status: 413 },
       )
     }
 
-    // --- 2. Raw bytes (alt=media) ---
+    // --- 2. Raw bytes (alt=media) — STREAMED, never buffered in memory ---
+    // Passing mediaResp.body straight into the Response keeps isolate memory
+    // flat regardless of file size (the old arrayBuffer() version capped at
+    // 64MB because of the 128MB Workers memory limit). Content-Length comes
+    // from Drive metadata so browsers show correct download progress.
     const mediaResp = await fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
       { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -121,21 +128,24 @@ export async function GET(request: NextRequest) {
       console.error('[FILE-CONTENT] media HTTP', mediaResp.status)
       return NextResponse.json({ error: `Gagal mengambil isi file (HTTP ${mediaResp.status})` }, { status: 502 })
     }
+    if (!mediaResp.body) {
+      return NextResponse.json({ error: 'Respon Drive kosong (tidak ada body)' }, { status: 502 })
+    }
 
     const contentType = mediaResp.headers.get('Content-Type') || meta.mimeType || 'application/octet-stream'
-    const buf = await mediaResp.arrayBuffer()
     const originalName = meta.name || fileId
     const fallbackName = asciiFallback(originalName)
 
     const headers: Record<string, string> = {
       'Content-Type': contentType,
-      'Content-Length': String(buf.byteLength),
+      ...(meta.size ? { 'Content-Length': meta.size } : {}),
       // 1 hour browser cache — content-addressed by Drive file id.
       'Cache-Control': 'private, max-age=3600',
       'Content-Disposition': `${wantDownload ? 'attachment' : 'inline'}; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(originalName)}`,
     }
 
-    return new NextResponse(buf, { status: 200, headers })
+    // Stream the bytes through — no buffering, no size-related Worker OOM.
+    return new Response(mediaResp.body, { status: 200, headers })
   } catch (error) {
     console.error('[FILE-CONTENT] error:', error)
     return NextResponse.json(

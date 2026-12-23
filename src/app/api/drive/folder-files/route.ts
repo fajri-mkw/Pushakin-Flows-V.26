@@ -38,6 +38,7 @@ interface DriveSettings {
   driveMode: string | null
   driveSharedDriveId: string | null
   driveFolderId: string | null
+  driveAdminEmail: string | null
 }
 
 async function readDriveSettings(): Promise<DriveSettings | null> {
@@ -54,6 +55,7 @@ async function readDriveSettings(): Promise<DriveSettings | null> {
       driveMode: (row.driveMode as string | null) ?? null,
       driveSharedDriveId: (row.driveSharedDriveId as string | null) ?? null,
       driveFolderId: (row.driveFolderId as string | null) ?? null,
+      driveAdminEmail: (row.driveAdminEmail as string | null) ?? null,
     }
   } catch (error) {
     console.error('[FOLDER-FILES] readDriveSettings error:', error)
@@ -103,7 +105,7 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const accessToken = await getCachedAccessToken(settings.driveServiceAccountKey, settings.driveMode === "folder" ? settings.driveAdminEmail : undefined)
+    const accessToken = await getCachedAccessToken(settings.driveServiceAccountKey, settings.driveMode === "folder" ? (settings.driveAdminEmail ?? undefined) : undefined)
 
     // List files in the folder.
     // Mode-specific query params:
@@ -113,12 +115,17 @@ export async function GET(request: NextRequest) {
     //     already includes folders shared with the Service Account.
     // Both modes: supportsAllDrives + trashed=false so deleted files don't
     // count toward the "minimum 1 file" gate.
+    //
+    // thumbnailLink: requested so the source-files gallery can render light
+    // thumbnails (Google's pre-signed lh3 URLs) instead of pulling every
+    // photo full-size through /api/drive/file-content (heavy on Workers).
+    // pageSize 200 — gallery needs the actual file list, not just a yes/no.
     const q = `'${folderId.replace(/'/g, "\\'")}' in parents and trashed=false`
     const params = new URLSearchParams({
       q,
       supportsAllDrives: 'true',
-      fields: 'files(id,name,mimeType,size,modifiedTime)',
-      pageSize: '100', // cap to avoid huge responses; 100 is enough for a "is there anything?" check
+      fields: 'files(id,name,mimeType,size,modifiedTime,thumbnailLink)',
+      pageSize: '200',
       orderBy: 'modifiedTime desc',
     })
     if (target.isSharedDrive) {
@@ -152,6 +159,7 @@ export async function GET(request: NextRequest) {
       mimeType: string
       size?: string
       modifiedTime?: string
+      thumbnailLink?: string
     }>
 
     // Filter out subfolders — only count actual files (videos, images, docs, etc.)
@@ -161,6 +169,9 @@ export async function GET(request: NextRequest) {
       (f) => f.mimeType !== 'application/vnd.google-apps.folder',
     )
 
+    // Return the more accurate count in a dedicated field so the UI can
+    // distinguish "0 files" from "truncated at page cap" (> 200 shown as
+    // 200+ in the gallery).
     return NextResponse.json({
       fileCount: realFiles.length,
       files: realFiles.map((f) => ({
@@ -169,6 +180,7 @@ export async function GET(request: NextRequest) {
         mimeType: f.mimeType,
         size: f.size,
         modifiedTime: f.modifiedTime,
+        thumbnailLink: f.thumbnailLink || undefined,
       })),
       folderLink: `https://drive.google.com/drive/folders/${folderId}`,
       mock: false,
