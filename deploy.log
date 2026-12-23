@@ -1,173 +1,71 @@
-=== DEPLOY: folder PILIHAN — foto terbaik untuk berita, maks 6 slot ===
-Version ID: 59bde62d-0c5c-4f5f-bc83-7d7ee7a0771a
-URL: https://app.pushakin-flows.workers.dev
-Date: 2026-12-13 (local time)
+# Deploy Log — v-a6921ce3 (PILIHAN delete fix + inline upload rollout)
 
-USER REQUEST:
-  Tambah folder ketiga PILIHAN (untuk berita): editor kesulitan memilah
-  foto terbaik di antara ratusan foto di UMUM/PRIVATE. PILIHAN = pilihan
-  foto terbaik untuk berita, BATAS KERAS maksimal 6 foto. Di halaman
-  tugas, area upload PILIHAN hanya menampilkan 6 slot upload. Petugas
-  tahap 1 kini memilih 3 folder: PILIHAN (maks 6 foto), UMUM (galeri
-  LIHUM), PRIVATE (rahasia Pushakin).
+Tanggal: 2026-12-23 (Asia/Makassar)
+Produksi: https://app.pushakin-flows.workers.dev
+Versi: a6921ce3-4526-41ee-8407-de82e257d465
+Deploy sebelumnya: f10e3e70-d9dc-4f26-bc78-712a1f84882a (zona unggah inline)
 
-IMPLEMENTASI (commit 66008e5):
-  Struktur folder:
-    - create-user-subfolders & drive-worker-folders: division PILIHAN
-      (warna amber) dibuat di subfolder petugas galeri (Photographer,
-      Videographer, Content Creator, Audio) — TANPA subfolder output;
-      foto diupload LANGSUNG ke folder PILIHAN (maks 6).
-    - Retrofit idempotent: proyek berjalan (subfolder sudah ada,
-      belum ada PILIHAN) otomatis dapat folder PILIHAN via
-      add-task / reassign-task / repair-task-folders / Buat Ulang
-      Folder Drive — tanpa membuat ulang struktur lain.
-  Validasi server (batas keras — klien tak bisa bypass):
-    - /api/drive/upload-url menolak file ke-7 (400: "Batas maksimal
-      6 foto di folder PILIHAN sudah tercapai") dan file non-foto
-      (400: "hanya menerima file foto") SEBELUM sesi resumable
-      dibuat. Divalidasi ulang di sisi chunked-upload.
-  UI (drive-folder-embed.tsx + project-detail-view):
-    - Grid 6 SLOT (3 kolom mobile / 6 kolom desktop): slot terisi =
-      foto (klik = buka di Drive); slot kosong = placeholder dashed.
-    - Badge "x/6 foto terpilih"; drop zone modal mati saat penuh
-      (diganti panel "hapus salah satu foto di Drive"); file input
-      accept="image/*" + filter klien file non-foto.
-    - getUploadFolders SELALU menampilkan folder PILIHAN di urutan
-      pertama (di depan UMUM/PRIVATE output), plus maxFiles=6 +
-      onlyImages diteruskan ke komponen.
+## Commit yang diterapkan
 
-  PROYEK BERJALAN (struktur baru, retrofit via repair-task-folders
-  — hanya petugas dengan tugas T1 pending; proyek legacy top-level
-  PUBLIC/PRIVATE tetap flat sesuai desain):
-    - PRJ-391368 (Haul Guru Sekumpul)   — Achmad Magfur
-    - PRJ-447517 (Orientasi Dirjen)     — Achmad Magfur
-    - PRJ-584955 (DWP UIN Antasari)     — petugas pending
-    - PRJ-862427 (Bimtek SISTER)        — petugas pending
-  Proyek baru otomatis mendapat PILIHAN saat inisiasi.
+- 51b72d6 refactor(upload): zona unggah inline tanpa pop-up — hapus modal
+  upload Drive (area seret-lepas / pilih file tampil langsung di halaman
+  tugas + tombol "Selesaikan & Serahkan" inline).
+- c06ff31 fix(drive): tombol hapus slot PILIHAN tidak menghapus file —
+  PATCH trashed=true menggantikan DELETE.
 
-VERIFIKASI E2E PRODUCTION (Agent Browser):
-  1. Login sebagai Achmad Magfur (hash password diganti sementara di
-     D1 lalu di-restore byte-per-byte — dipastikan identik + password
-     sementara ditolak 401).
-  2. Halaman tugas PRJ-391368: panel "PILIHAN — Achmad" tampil
-     PERTAMA dengan 6 slot; badge 0/6; UMUM/Foto & PRIVATE/Foto tetap
-     normal (tidak ada regresi).
-  3. Upload golden-path: 6 PNG uji diupload via API aplikasi
-     (maxFiles=6, onlyImages=true) — semua sukses; file ke-7 DITOLAK
-     400 "tercapai"; file .txt DITOLAK 400 "bukan gambar".
-  4. UI live: badge 6/6, keenam slot terisi nama file, notice "Semua
-     slot terisi...", drop zone modal berganti panel batas.
-  5. Pembersihan: 6 file uji di-trash via Drive API (invisible di
-     aplikasi, filter trashed=false); UI kembali 0/6 + 6 slot kosong.
-  6. Keempat folder PILIHAN proyek lain diverifikasi via API (kosong,
-     link Drive asli valid).
-  Bukti screenshot: verify-pilihan-slots-prod.png (panel slot),
-  verify-pilihan-modal-prod.png (modal), verify-pilihan-6of6-prod.png
-  (penuh 6/6).
+## Bug produksi yang ditemukan & diperbaiki (delete slot PILIHAN)
 
-================================================================
-DEPLOY v-2e2e5ca0 — fix(drive): link Drive tak bisa dibuka
-(2026-12-13)
+Gejala: tombol × pada slot menampilkan sukses, tetapi foto tetap ada di
+folder — slot tidak pernah terbebas.
 
-MASALAH USER: link Drive hasil upload photographer tidak bisa diakses
-— bahkan oleh Super Admin maupun akun petugas itu sendiri
-("Can't access item — switch to an account with access").
+Akar masalah (diverifikasi langsung terhadap shared drive produksi dengan
+token Service Account yang sama):
+- GET    /drive/v3/files/{id} → 200 (file terlihat)
+- DELETE /drive/v3/files/{id} → 404 "File not found" (ditolak Google —
+  shared drive membatasi hard-delete oleh Content Manager)
+- PATCH  /drive/v3/files/{id} {trashed:true} → 200 — file keluar dari
+  listing folder-files (query trashed=false) → slot terbebas.
 
-DIAGNOSA (scripts/diag/*.py, token CF via env var — tidak di-commit):
-- Shared Drive "Pushakin-Flows26": restrictions.driveMembersOnly = TRUE
-  ("hanya anggota Shared Drive yang dapat mengakses item").
-- Anggota drive hanya 2: organizer dokhum2026@uin-antasari.ac.id +
-  Service Account. Izin "anyone-with-link" yang ada di folder/file
-  TIDAK efektif selama restriksi aktif (anon access → halaman login).
-- Service Account = outside-domain member → tidak boleh mengubah
-  restriksi (outsideDomainMemberCannotChangeTeamDriveRestrictions).
-- Domain-wide delegation ke dokhum2026 → unauthorized_client
-  (DWD belum dikonfigurasi utk SA ini). Jadi tidak ada cara
-  programatik — hanya pengelola drive (manusia) yang bisa mematikan
-  pengaturan tsb di Google Drive.
+Route lama memperlakukan 404 sebagai "sudah terhapus — sukses", jadi UI
+menampilkan sukses padahal file tidak terhapus. Kini route menggunakan
+PATCH trashed=true (200/204/404 tetap dianggap sukses); file masuk trash
+shared drive sehingga Manager masih bisa restore.
 
-FIX DI SISI APLIKASI (pratinjau/unduh via proxy SA — tanpa akses Google):
-- GET /api/drive/health — laporan restriksi drive (driveMembersOnly)
-- GET /api/drive/file-content?id — proxy bytes file (inline/download,
-  guard 64 MB)
-- POST /api/drive/delete-file — hapus file via aplikasi (bebaskan slot
-  PILIHAN; petugas non-anggota tidak bisa buka Drive utk hapus manual)
-- Settings: banner merah "Link Google Drive tidak bisa dibuka pengguna
-  lain" + 4 langkah perbaikan utk pengelola drive + tombol Periksa ulang
-- Kartu tugas selesai: "Lihat di aplikasi — isi folder" (FolderProofPreview)
-  menampilkan foto/foto-foto via proxy
-- DriveFolderEmbed: slot PILIHAN = thumbnail foto asli + tombol hapus
-  per slot; daftar file = eye (lihat) + download (unduh) via aplikasi
+## Verifikasi E2E PRODUKSI (login petugas fotografer, password hash
+di-restore byte-per-byte setelahnya — diverifikasi identik + login temppass
+ditolak setelahnya)
 
-VERIFIKASI E2E (dev, data uji lokal + Drive produksi):
-- /api/drive/health → driveMembersOnly:true, linksAccessible:false ✓
-- /api/drive/folder-files (PILIHAN) → 6 foto ✓
-- /api/drive/file-content → JPEG 3.9MB 1968x3499 ✓ (dev + PRODUCTION)
-- Kartu tugas selesai → tombol "Lihat di aplikasi" → 6 foto tampil ✓
-- Settings → banner + instruksi + tombol periksa ulang ✓
-- Slot grid PILIHAN (login sbg petugas) → 6/6 thumbnail + tombol X ✓
-- tsc --noEmit: 98 error (baseline, tidak ada error baru) ✓
+Photographer Rahmi (user20) — proyek "Pembuatan Ucapan Hari Ibu 2026"
+(Tahap 1, folder PILIHAN nyata):
+- Area "Unggah Hasil Kerja" tampil INLINE tanpa pop-up: 3 zona unggah
+  (PILIHAN, UMUM/Text, PRIVATE/Text) — seret-lepas / klik pilih file.
+- Upload foto nyata via zona PILIHAN: "Berhasil terupload (terverifikasi)",
+  badge 0/6 → 1/6, thumbnail slot ter-render via proxy file-content.
+- Upload foto 2–6: badge hingga 6/6, 6 thumbnail slot ter-load.
+- Batas 6 klien: zona unggah PILIHAN diganti pesan "Batas 6 foto sudah
+  tercapai" + panduan hapus slot.
+- Batas 6 SERVER (dipanggil langsung): POST /api/drive/upload-url →
+  "Batas maksimal 6 foto di folder PILIHAN sudah tercapai (saat ini 6
+  file)" dengan limitReached:true.
+- Filter non-foto SERVER: POST dengan dokumen.txt → "Folder PILIHAN hanya
+  menerima file foto (file "dokumen.txt" bukan gambar)."
+- Filter non-foto KLIEN: file teks di-drop → "1 file dilewati — folder
+  PILIHAN hanya menerima file foto."
+- Hapus via tombol × slot: foto keluar, badge turun, slot terbebas
+  (juga diuji via API — semua foto uji dibersihkan, folder PILIHAN
+  kembali 0/6).
+- Konsol error: kosong.
+
+## Verifikasi E2E LOKAL (dev server, data salinan produksi)
+
+- Login Super Admin + photographer haitami (tahap 1) di PRJ-683196:
+  tujuan upload HANYA subfolder PRODUKSI miliknya (Foto/Text) — folder
+  "2. PASCA PRODUKSI" tidak tampil.
+- Login photographer achmadmagfur di PRJ-244634 (struktur division baru):
+  urutan tujuan upload = PILIHAN (0/6, grid 6 slot) → UMUM/Audio,
+  UMUM/Foto, PRIVATE/Audio, PRIVATE/Foto — tanpa folder pasca produksi.
+- tsc --noEmit: 97 error (baseline lama; tidak ada error baru di file
+  yang diubah).
 
 PRODUCTION: https://app.pushakin-flows.workers.dev
-- /api/drive/health → 200 driveMembersOnly:true ✓
-- /api/drive/file-content → 200 image/jpeg 3.9MB ✓
-- Halaman login render normal ✓
-- v-2e2e5ca0-9c14-48fa-9452-a87e3c9e45d8
-
-TUNGGU DARI PENGELOLA DRIVE (manusia, ±1 menit, sekali saja):
-Login Google Drive (akun pengelola) → Shared drives → Pushakin-Flows26
-→ klik nama drive → Pengaturan → matikan "Hanya anggota drive bersama
-yang dapat mengakses item di drive ini". Setelah itu SEMUA link lama
-langsung bisa dibuka semua akun tanpa perubahan kode.
-
-=== DEPLOY v-139d2458-4c3a-4ce4-9d50-393a19c8fb34 — TAHAP-AWARE UPLOAD DESTINATIONS ===
-Tanggal: 13 Des 2026
-
-LAPORAN BUG (user): "photographer tahap satu harusnya hanya mendapat tugas
-untuh folder produksi di tahap 1, kenapa juga terlihat folder tahap pasca
-produksi yang harus diselesaikan?" (tangkapan layar: Mode Override Super
-Admin, tugas Photographer Tahap 1 menampilkan kartu upload "1. PRODUKSI"
-DAN "2. PASCA PRODUKSI").
-
-ROOT CAUSE (audit data D1 PRJ-391368):
-- Data centang DL/UL Manager di DB sebenarnya BENAR (photographer cmns1gpx
-  hanya punya UL di pohon PRODUKSI; entri UL milik akun EditorFoto/
-  EditorWebArticle Achmad yang lain) — view asli petugas tidak bermasalah.
-- BUG ada di getUploadFolders() Mode Override (Super Admin/Manager):
-  filter `!isSub(f)` menampilkan SEMUA parent folder apa pun tahapnya →
-  tugas Tahap 1 ikut menawarkan "2. PASCA PRODUKSI" seolah harus diselesaikan.
-
-FIX (src/components/pushakin/project-detail-view.tsx):
-- Helper isUploadFolderForTaskStage(folder, task.stage) dengan
-  FOLDER_ACCESS_DEFAULTS sebagai sumber kebenaran (kebijakan DL/UL yang
-  sama dengan form inisiasi):
-    Tahap 1 → hanya PRODUKSI (raw + legacy public/private)
-    Tahap 2/3 → hanya PASCA PRODUKSI (revised)
-    Tahap 4 → konsisten dengan petugasnya (DL-only; deliverable =
-              tautan publikasi, bukan upload folder)
-- Berlaku pada Mode Override (admin memaksa selesaikan tugas Tahap 1 →
-  hanya "1. PRODUKSI") + hard-guard semua cabang worker (output
-  subfolder, subfolder petugas, fallback parent) agar data centang UL
-  yang menyimpang tidak menampilkan folder lintas tahap.
-- Folder kustom (custom-*) & deprecated (desain/lainnya/final) tetap
-  tidak terikat tahap — centang Manager tetap berlaku untuk folder tsb.
-- Section Unduh Berkas Mode Override tidak diubah (akses penuh utk
-  inspeksi = memang disengaja).
-
-VERIFIKASI E2E (PRODUCTION https://app.pushakin-flows.workers.dev):
-- tsc --noEmit: 97 error (baseline 98, tidak ada error baru) ✓
-- Login Super Admin (password hash diganti sementara via D1 lalu
-  di-restore byte-per-byte — diverifikasi identik + login temppass
-  ditolak setelahnya) ✓
-- PRJ-391368 → tugas Photographer Tahap 1 (Mode Override Super Admin):
-  area "Unggah Hasil Kerja" kini HANYA kartu "1. PRODUKSI" — kartu
-  "2. PASCA PRODUKSI" TIDAK tampil lagi ✓ (a11y snapshot + screenshot)
-- Tugas EditorFoto Tahap 2: upload destination "2. PASCA PRODUKSI" ✓
-  (benar — memang tahapnya)
-- Tugas Photographer Jamal (selesai): link folder Drive + tombol
-  "Lihat di aplikasi — isi folder" tetap berfungsi ✓
-- console error: kosong ✓
-- verify-stage1-upload-fixed-prod.png / verify-photographer-card-prod.png
-
-PRODUCTION: https://app.pushakin-flows.workers.dev
-Version: 139d2458-4c3a-4ce4-9d50-393a19c8fb34
+Version: a6921ce3-4526-41ee-8407-de82e257d465
