@@ -28,13 +28,20 @@ import {
   AlertTriangle,
   SkipForward,
   ClipboardList,
-  CheckCircle2
+  CheckCircle2,
+  ListChecks
 } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
 
 const OPSI_KEGIATAN = ['Peliputan', 'Pemberitaan', 'Live Streaming', 'Podcast', 'Desain', 'Lainnya']
 const OPSI_OUTPUT = ['Foto', 'Video', 'Audio', 'Text (article)', 'Foto (edited)', 'Streaming', 'Podcast', 'Desain', 'Template Sosial Media', 'Video Panjang', 'Video Pendek', 'Publish Web', 'Publish Sosmed', 'Review', 'Lainnya']
+
+// Fast Workflow — opsi jenis kebutuhan untuk tugas non-produksi humas
+// (Protokoler, MC Acara, Moderatur, Notulen, dll).
+const FW_OPSI_KEBUTUHAN = ['Protokoler', 'MC Acara', 'Moderatur', 'Notulen', 'Keamanan/Akses', 'Dokumentasi', 'Kontak Person', 'Lainnya']
+// Fast Workflow — opsi output bukti yang harus diserahkan petugas
+const FW_OPSI_OUTPUT = ['Foto Dokumentasi', 'Video Dokumentasi', 'Laporan Kegiatan', 'Absensi/List Hadir', 'Notulen', 'Dokumen Pendukung', 'Lainnya']
 
 // ============================================================================
 // SCHEDULE CONFLICT DETECTION
@@ -196,6 +203,17 @@ export function CreateProjectView() {
   const [driveCreatingStatus, setDriveCreatingStatus] = useState<string | null>(null)
   const [isFastTrack, setIsFastTrack] = useState(false)
   const [isFastProduction, setIsFastProduction] = useState(false)
+  // Fast Workflow — mode tugas non-produksi (Protokoler, MC Acara, dll).
+  // Form inisiasi disederhanakan: judul, informasi tambahan logistik,
+  // jenis kebutuhan, output + checklist petugas. Folder utama Drive:
+  // EVIDENCES (bukan PRODUKSI/PASCA PRODUKSI).
+  const [isFastWorkflow, setIsFastWorkflow] = useState(false)
+  const [fwLogistik, setFwLogistik] = useState('')
+  const [fwKebutuhan, setFwKebutuhan] = useState<string[]>([])
+  const [fwKebutuhanLainnya, setFwKebutuhanLainnya] = useState('')
+  const [fwOutput, setFwOutput] = useState<string[]>([])
+  const [fwOutputLainnya, setFwOutputLainnya] = useState('')
+  const [fwPetugas, setFwPetugas] = useState<string[]>([])
   // Fitur khusus Tahap 2 (Pasca Produksi) — manager bisa memilih saat inisiasi
   // apakah akan menjalankan Editor (Foto) dan/atau Editor (Template Sosial Media).
   // Default: keduanya aktif (kompabilitas mundur). Jika salah satu nonaktif,
@@ -652,8 +670,17 @@ export function CreateProjectView() {
     e.preventDefault()
     setSubmitAttempted(true)
     const activeRoles = Object.keys(selectedUsers).filter(k => selectedUsers[k].length > 0)
-    // Fast Track: only Publisher roles are required
-    if (isFastTrack) {
+    // Fast Workflow: judul + minimal 1 petugas wajib (validasi sederhana).
+    if (isFastWorkflow) {
+      if (!title.trim()) {
+        showAlert('Fast Workflow: Judul tugas wajib diisi.')
+        return
+      }
+      if (fwPetugas.length === 0) {
+        showAlert('Fast Workflow: Pilih minimal satu petugas yang akan mengerjakan tugas ini.')
+        return
+      }
+    } else if (isFastTrack) {
       const hasPublisher = activeRoles.some(r => r === 'PublisherWeb' || r === 'PublisherSocialMedia')
       if (!hasPublisher) {
         showAlert('Fast Track: Pilih minimal satu Publisher (Web atau Social Media).')
@@ -674,7 +701,7 @@ export function CreateProjectView() {
     // This prevents workflow from getting stuck when a stage has no workers.
     // PENTING: Untuk Tahap 2, role yang dinonaktifkan via feature flag
     // (enableFotoEditor/enableTemplateEditor=false) dikecualikan dari pengecekan.
-    if (!isFastTrack && !isFastProduction) {
+    if (!isFastTrack && !isFastProduction && !isFastWorkflow) {
       const currentMissingStages = [1, 2, 3, 4, 5].filter(stage => {
         // Check if there are users available for this stage (excluding disabled roles)
         let rolesInStage = Object.keys(ROLE_CONFIG).filter(r => ROLE_CONFIG[r].stage === stage)
@@ -793,19 +820,31 @@ export function CreateProjectView() {
       // karena petugas tersebut tidak akan mengerjakan apa-apa — membuat task hanya
       // menambah baris DB usang dan bisa memicu bug stage-progression di frontend.
       const tasks: Array<{ role: string; stage: number; assignedTo: string }> = []
-      activeRoles.forEach(role => {
-        const config = ROLE_CONFIG[role]
-        // Fast Track: skip non-stage-4 roles entirely
-        if (isFastTrack && config?.stage !== 4) return
-        const userIds = selectedUsers[role] || []
-        userIds.forEach(userId => {
-          tasks.push({
-            role,
-            stage: config?.stage || 1,
-            assignedTo: userId
+      if (isFastWorkflow) {
+        // Fast Workflow: satu task per petugas yang di-checklist — semua di
+        // stage 1 (paralel, tanpa tahapan produksi). Role task = role asli
+        // petugas sehingga penampilan & surat tugas tetap konsisten.
+        fwPetugas.forEach(userId => {
+          const user = users.find(u => u.id === userId)
+          if (user && ROLE_CONFIG[user.role]) {
+            tasks.push({ role: user.role, stage: 1, assignedTo: userId })
+          }
+        })
+      } else {
+        activeRoles.forEach(role => {
+          const config = ROLE_CONFIG[role]
+          // Fast Track: skip non-stage-4 roles entirely
+          if (isFastTrack && config?.stage !== 4) return
+          const userIds = selectedUsers[role] || []
+          userIds.forEach(userId => {
+            tasks.push({
+              role,
+              stage: config?.stage || 1,
+              assignedTo: userId
+            })
           })
         })
-      })
+      }
 
       // ====================================================================
       // FINAL SCHEDULE CONFLICT CHECK — ringkasan semua petugas yang konflik
@@ -887,7 +926,134 @@ export function CreateProjectView() {
       // closure ini (masih `false`). Memakai state lama membuat proyek DIBLOKIR
       // dengan "Google Drive BELUM terhubung" padahal Drive sudah terverifikasi
       // — bug yang sama terjadi di SEMUA mode (shared & folder).
-      if (driveVerified) {
+      if (driveVerified && isFastWorkflow) {
+        // ==================================================================
+        // FAST WORKFLOW — struktur Drive sederhana:
+        //   {Tahun}/{Bulan}/PROJECT/{Judul Tugas}/EVIDENCES/{subfolder petugas}
+        // Satu folder utama EVIDENCES (bukan PRODUKSI/PASCA PRODUKSI); setiap
+        // petugas yang di-checklist mendapat subfolder sendiri di dalamnya
+        // untuk mengunggah bukti tugas (foto dokumentasi, absensi, dll).
+        // ==================================================================
+        setDriveCreatingStatus('Membuat folder EVIDENCES di Google Drive...')
+        try {
+          const fwUsersData = fwPetugas
+            .map(uid => {
+              const user = users.find(u => u.id === uid)
+              return user ? { role: user.role, userName: user.name, userId: uid, stage: 1 } : null
+            })
+            .filter((u): u is { role: string; userName: string; userId: string; stage: number } => u !== null)
+
+          // Semua petugas: DL+UL penuh pada folder EVIDENCES — bisa melihat
+          // folder induk & mengunggah bukti di subfoldernya sendiri.
+          const fwFolderUserAccess: Record<string, Record<string, { download: boolean; upload: boolean }>> = {
+            evidences: Object.fromEntries(fwUsersData.map(u => [u.userId, { download: true, upload: true }])),
+          }
+
+          const driveResponse = await fetch('/api/drive', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectTitle: title,
+              folderTypes: ['evidences'],
+              assignedUsers: fwUsersData,
+              folderUserAccess: fwFolderUserAccess,
+            }),
+          })
+
+          if (driveResponse.ok) {
+            const driveData = await driveResponse.json()
+            if (!driveData.success) {
+              const errMsg = driveData.error || 'Drive API mengembalikan success=false'
+              throw new Error(errMsg)
+            }
+
+            // Map folder EVIDENCES (folder utama)
+            generatedFolders = driveData.folders.map((f: { folderId: string; name: string; webViewLink: string }) => ({
+              folderId: f.folderId,
+              name: f.name,
+              desc: 'Folder utama bukti tugas Fast Workflow — berisi subfolder setiap petugas',
+              color: 'text-rose-600',
+              bg: 'bg-rose-50',
+              border: 'border-rose-200',
+              link: f.webViewLink,
+              assignedRoles: fwUsersData.map(u => u.role),
+              assignedUsers: fwUsersData.map(u => ({
+                userId: u.userId,
+                userName: u.userName,
+                download: true,
+                upload: true,
+              })),
+            }))
+
+            // Buat subfolder per petugas di dalam EVIDENCES
+            const evidencesDriveId = driveData.folderIdMap?.evidences as string | undefined
+            if (evidencesDriveId && fwUsersData.length > 0) {
+              setDriveCreatingStatus('Membuat subfolder petugas di dalam EVIDENCES...')
+              try {
+                const subResp = await fetch('/api/drive/create-user-subfolders', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    folderType: 'evidences',
+                    parentDriveId: evidencesDriveId,
+                    users: fwUsersData,
+                  }),
+                })
+                if (subResp.ok) {
+                  const subData = await subResp.json()
+                  if (subData.success && subData.subfolders) {
+                    // Subfolder logis: evidences-{role}-{userId}
+                    const mappedSubs = subData.subfolders.map((f: { folderId: string; name: string; webViewLink: string }) => {
+                      const logical = String(f.folderId)
+                      const userId = logical.startsWith('evidences-') ? logical.split('-').pop() || '' : ''
+                      const matchedUser = users.find(u => u.id === userId)
+                      return {
+                        folderId: logical,
+                        name: f.name,
+                        desc: `Subfolder bukti untuk ${matchedUser?.name || ''}`,
+                        color: 'text-stone-500',
+                        bg: 'bg-stone-50',
+                        border: 'border-stone-200',
+                        link: f.webViewLink,
+                        assignedRoles: matchedUser ? [matchedUser.role] : [],
+                        assignedUsers: matchedUser
+                          ? [{ userId: matchedUser.id, userName: matchedUser.name, download: true, upload: true }]
+                          : [],
+                        parentFolderId: 'evidences',
+                      }
+                    })
+                    generatedFolders = [...generatedFolders, ...mappedSubs]
+                  }
+                }
+              } catch (subErr) {
+                console.error('[DRIVE] Fast Workflow subfolder creation error:', subErr)
+                // Jangan gagalkan tugas — folder utama sudah ada, subfolder bisa
+                // dibuat ulang lewat "Buat Ulang Folder Drive" bila perlu.
+              }
+            }
+            console.log('[DRIVE] Fast Workflow folders created:', generatedFolders.length)
+          } else {
+            let errMsg = `HTTP ${driveResponse.status}`
+            try {
+              const errData = await driveResponse.json()
+              errMsg = errData.details || errData.error || errMsg
+            } catch { /* response body bukan JSON, gunakan status code */ }
+            throw new Error(errMsg)
+          }
+        } catch (driveError) {
+          // Pembuatan folder gagal → GAGALKAN inisiasi tugas dengan pesan jelas.
+          console.error('[DRIVE] Fast Workflow error:', driveError)
+          setDriveCreatingStatus(null)
+          setIsCreatingProject(false)
+          const detail = driveError instanceof Error ? driveError.message : 'Unknown error'
+          showAlert(
+            `Gagal membuat folder Google Drive: ${detail}.\n\n` +
+            `Periksa konfigurasi di menu Pengaturan (Service Account Key & Shared Drive ID harus terisi), ` +
+            `lalu coba inisiasi ulang. Tugas TIDAK dibuat agar petugas tidak terjebak dengan folder yang rusak.`
+          )
+          return
+        }
+      } else if (driveVerified) {
         // Drive terkonfigurasi → SELALU buat folder Google Drive asli.
         // Jika pembuatan gagal karena alasan apa pun, GAGALKAN inisiasi proyek
         // dengan pesan error yang jelas — JANGAN silent fallback ke mock folder.
@@ -1284,29 +1450,67 @@ export function CreateProjectView() {
       const response = await fetch('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          description: desc,
-          requesterUnit: unit,
-          location: tempat,
-          executionTime: waktu,
-          picName,
-          picWhatsApp,
-          activityTypes: jenisKegiatan,
-          customActivity: jenisKegiatan.includes('Lainnya') ? kegiatanLainnya : '',
-          outputNeeds: aggregatedOutputNeeds,
-          customOutput: customOutputText,
-          workerOutputs,
-          workerCustomOutput,
-          managerId: currentUser?.id,
-          tasks,
-          driveFolders: generatedFolders,
-          isFastTrack,
-          isFastProduction,
-          enableFotoEditor,
-          enableTemplateEditor,
-          ...(preFillFromSurat ? { suratId: preFillFromSurat.id } : {})
-        })
+        body: JSON.stringify(
+          isFastWorkflow
+            ? {
+                // FAST WORKFLOW — payload sederhana:
+                //   description   = informasi tambahan logistik
+                //   activityTypes = jenis kebutuhan (Protokoler, MC, dll)
+                //   outputNeeds   = output/bukti yang diminta
+                title,
+                description: fwLogistik,
+                requesterUnit: 'Tugas Non-Produksi (Fast Workflow)',
+                location: '',
+                executionTime: '',
+                picName: '',
+                picWhatsApp: '',
+                activityTypes: [
+                  ...fwKebutuhan.filter(k => k !== 'Lainnya'),
+                  ...(fwKebutuhan.includes('Lainnya') && fwKebutuhanLainnya.trim() ? [fwKebutuhanLainnya.trim()] : []),
+                ],
+                customActivity: fwKebutuhan.includes('Lainnya') ? fwKebutuhanLainnya : '',
+                outputNeeds: [
+                  ...fwOutput.filter(o => o !== 'Lainnya'),
+                  ...(fwOutput.includes('Lainnya') && fwOutputLainnya.trim() ? [fwOutputLainnya.trim()] : []),
+                ],
+                customOutput: fwOutput.includes('Lainnya') ? fwOutputLainnya : '',
+                workerOutputs: {},
+                workerCustomOutput: {},
+                managerId: currentUser?.id,
+                tasks,
+                driveFolders: generatedFolders,
+                isFastTrack: false,
+                isFastProduction: false,
+                isFastWorkflow: true,
+                enableFotoEditor,
+                enableTemplateEditor,
+                ...(preFillFromSurat ? { suratId: preFillFromSurat.id } : {})
+              }
+            : {
+                title,
+                description: desc,
+                requesterUnit: unit,
+                location: tempat,
+                executionTime: waktu,
+                picName,
+                picWhatsApp,
+                activityTypes: jenisKegiatan,
+                customActivity: jenisKegiatan.includes('Lainnya') ? kegiatanLainnya : '',
+                outputNeeds: aggregatedOutputNeeds,
+                customOutput: customOutputText,
+                workerOutputs,
+                workerCustomOutput,
+                managerId: currentUser?.id,
+                tasks,
+                driveFolders: generatedFolders,
+                isFastTrack,
+                isFastProduction,
+                isFastWorkflow: false,
+                enableFotoEditor,
+                enableTemplateEditor,
+                ...(preFillFromSurat ? { suratId: preFillFromSurat.id } : {})
+              }
+        )
       })
 
       if (response.ok) {
@@ -1812,6 +2016,9 @@ export function CreateProjectView() {
             </div>
           )}
 
+          {/* Mode toggle produksi (Fast Track & Fast Production) — disembunyikan
+              saat Fast Workflow aktif karena mode ini mengganti seluruh formulir. */}
+          {!isFastWorkflow && (<>
           {/* ⚡ Fast Track Toggle — Manager Only */}
           <div className={`rounded-xl border-2 p-4 transition-all duration-300 ${
             isFastTrack
@@ -1927,9 +2134,73 @@ export function CreateProjectView() {
               </div>
             )}
           </div>
+          </>)}
+
+          {/* ⚡ Fast Workflow Toggle — tugas non-produksi (Protokoler, MC Acara, dll) */}
+          <div className={`rounded-xl border-2 p-4 transition-all duration-300 ${
+            isFastWorkflow
+              ? 'border-rose-400 bg-rose-50/70 shadow-inner'
+              : 'border-dashed border-stone-200 bg-stone-50/50'
+          }`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className={`rounded-lg p-2 transition-colors ${
+                  isFastWorkflow ? 'bg-rose-500 text-white' : 'bg-stone-200 text-stone-500'
+                }`}>
+                  <ListChecks className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="font-semibold text-sm flex items-center gap-2">
+                    Fast Workflow
+                    {isFastWorkflow && (
+                      <Badge className="bg-rose-500 text-white text-[10px] px-1.5 py-0">
+                        AKTIF
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    {isFastWorkflow
+                      ? 'Tugas non-produksi — Protokoler, MC Acara, dll. Formulir sederhana + folder EVIDENCES'
+                      : 'Aktifkan untuk tugas di luar produksi (Protokoler, MC Acara, dll) dengan formulir sederhana'}
+                    </p>
+                </div>
+              </div>
+              <Switch
+                checked={isFastWorkflow}
+                onCheckedChange={(checked) => {
+                  setIsFastWorkflow(checked)
+                  if (checked) {
+                    // Eksklusif: Fast Workflow menggantikan mode produksi lain.
+                    setIsFastTrack(false)
+                    setIsFastProduction(false)
+                  }
+                }}
+                aria-label="Toggle Fast Workflow"
+              />
+            </div>
+            {isFastWorkflow && (
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center gap-2 text-xs text-rose-700">
+                  <ListChecks className="h-3.5 w-3.5 shrink-0" />
+                  <span>Inisiasi disederhanakan: judul, informasi tambahan logistik, jenis kebutuhan, output, dan checklist petugas. Semua petugas bekerja paralel — tugas selesai otomatis menjadi laporan.</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-1">
+                  <Badge variant="outline" className="bg-rose-50 text-rose-600 border-rose-200 text-[10px]">
+                    <Folder className="h-2.5 w-2.5 mr-0.5" />EVIDENCES
+                  </Badge>
+                  <Badge variant="outline" className="bg-rose-50 text-rose-600 border-rose-200 text-[10px]">
+                    <Users className="h-2.5 w-2.5 mr-0.5" />Checklist Petugas
+                  </Badge>
+                  <Badge variant="outline" className="bg-rose-50 text-rose-600 border-rose-200 text-[10px]">
+                    <CheckCircle2 className="h-2.5 w-2.5 mr-0.5" />Laporan Otomatis
+                  </Badge>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* 📸 Fitur Khusus Tahap 2 (Pasca Produksi) — Pilih Editor yang aktif */}
-          {!isFastTrack && (
+          {!isFastTrack && !isFastWorkflow && (
             <div className={`rounded-xl border-2 p-4 transition-all duration-300 ${
               (!enableFotoEditor || !enableTemplateEditor)
                 ? 'border-violet-300 bg-violet-50/40 shadow-inner'
@@ -2036,7 +2307,8 @@ export function CreateProjectView() {
             </div>
           )}
 
-          {/* Basic Info */}
+          {/* Basic Info (mode produksi) — ATAU formulir sederhana Fast Workflow */}
+          {!isFastWorkflow ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="md:col-span-2">
               <Label htmlFor="title">Judul Proyek / Liputan</Label>
@@ -2211,6 +2483,107 @@ export function CreateProjectView() {
               />
             </div>
           </div>
+          ) : (
+          <div className="space-y-6">
+            {/* FAST WORKFLOW — formulir sederhana (4 isian sesuai permintaan):
+                judul, informasi tambahan logistik, jenis kebutuhan, output. */}
+            <div>
+              <Label htmlFor="fw-title">Judul Tugas</Label>
+              <Input
+                id="fw-title"
+                required
+                value={title}
+                onChange={e => setTitle(e.target.value)}
+                placeholder="cth: Protokoler Upacara HUT ke-XX"
+                className="mt-1"
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="fw-logistik">Informasi Tambahan Logistik</Label>
+              <Textarea
+                id="fw-logistik"
+                rows={4}
+                value={fwLogistik}
+                onChange={e => setFwLogistik(e.target.value)}
+                placeholder="cth: Lokasi Gedung X lantai 2; kumpul 07.30 di lobby; dresscode batik; perlengkapan sound system dikordinasikan dengan tim teknis; kontak PIC: 08xx."
+                className="mt-1"
+              />
+              <p className="text-[10px] text-stone-400 mt-1">
+                Tempat, waktu, dresscode, perlengkapan, dan instruksi logistik lainnya untuk petugas yang bertugas.
+              </p>
+            </div>
+
+            <div>
+              <Label className="text-xs font-bold text-stone-500 uppercase tracking-wider">
+                Jenis Kebutuhan
+              </Label>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {FW_OPSI_KEBUTUHAN.map(item => (
+                  <Button
+                    key={item}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => toggleItem(setFwKebutuhan, fwKebutuhan, item)}
+                    className={cn(
+                      "transition-colors",
+                      fwKebutuhan.includes(item)
+                        ? "bg-rose-50 border-rose-500 text-rose-700"
+                        : "bg-white border-stone-200 text-stone-600"
+                    )}
+                  >
+                    {item}
+                  </Button>
+                ))}
+              </div>
+              {fwKebutuhan.includes('Lainnya') && (
+                <Input
+                  placeholder="Jenis kebutuhan lainnya..."
+                  value={fwKebutuhanLainnya}
+                  onChange={e => setFwKebutuhanLainnya(e.target.value)}
+                  className="mt-3"
+                />
+              )}
+            </div>
+
+            <div>
+              <Label className="text-xs font-bold text-stone-500 uppercase tracking-wider">
+                Output
+              </Label>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {FW_OPSI_OUTPUT.map(item => (
+                  <Button
+                    key={item}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => toggleItem(setFwOutput, fwOutput, item)}
+                    className={cn(
+                      "transition-colors",
+                      fwOutput.includes(item)
+                        ? "bg-rose-50 border-rose-500 text-rose-700"
+                        : "bg-white border-stone-200 text-stone-600"
+                    )}
+                  >
+                    {item}
+                  </Button>
+                ))}
+              </div>
+              {fwOutput.includes('Lainnya') && (
+                <Input
+                  placeholder="Output lainnya..."
+                  value={fwOutputLainnya}
+                  onChange={e => setFwOutputLainnya(e.target.value)}
+                  className="mt-3"
+                />
+              )}
+              <p className="text-[10px] text-stone-400 mt-1">
+                Bukti/output yang harus diunggah petugas ke subfoldernya masing-masing di folder EVIDENCES.
+              </p>
+            </div>
+          </div>
+          )}
 
           {/* Surat Referensi dari Administrator — Auto-linked for Manager */}
           {preFillFromSurat && (

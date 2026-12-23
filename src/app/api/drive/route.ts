@@ -449,6 +449,9 @@ export async function POST(request: NextRequest) {
       revised: '2. PASCA PRODUKSI (Draft & Editing)',
       public: '3. PUBLIC-UMUM (Untuk Dibagi)',
       private: '4. PRIVATE-RAHASIA (Tidak untuk Dibagi)',
+      // Fast Workflow (tugas non-produksi — Protokoler, MC Acara, dll):
+      // satu folder EVIDENCES berisi subfolder per petugas untuk upload bukti.
+      evidences: 'EVIDENCES (Bukti Tugas & Dokumentasi)',
       // DEPRECATED — masih ada untuk backward compat kalau project lama punya
       // folder desain/lainnya yang di-repair/re-create. Tidak akan dibuat untuk
       // project baru (form sudah tidak menampilkan opsi ini).

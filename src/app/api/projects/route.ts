@@ -99,7 +99,7 @@ export const GET = withEdgeCache(async (request: NextRequest) => {
       sql: `SELECT id, title, description, requesterUnit, location, executionTime,
                    picName, picWhatsApp, activityTypes, customActivity,
                    outputNeeds, customOutput, workerOutputs, workerCustomOutput,
-                   currentStage, isFastTrack, isFastProduction,
+                   currentStage, isFastTrack, isFastProduction, isFastWorkflow,
                    enableFotoEditor, enableTemplateEditor, managerId,
                    documents, lihumGalleryId, createdAt, updatedAt
             FROM projects
@@ -174,6 +174,7 @@ export const GET = withEdgeCache(async (request: NextRequest) => {
         currentStage: Number(p.currentStage ?? 1),
         isFastTrack: toBool(p.isFastTrack),
         isFastProduction: toBool(p.isFastProduction),
+        isFastWorkflow: toBool(p.isFastWorkflow),
         enableFotoEditor: p.enableFotoEditor === undefined ? true : toBool(p.enableFotoEditor),
         enableTemplateEditor: p.enableTemplateEditor === undefined ? true : toBool(p.enableTemplateEditor),
         managerId: String(p.managerId ?? ''),
@@ -264,11 +265,14 @@ export async function POST(request: NextRequest) {
       driveFolders,
       isFastTrack,
       isFastProduction,
+      isFastWorkflow,
       enableFotoEditor = true,
       enableTemplateEditor = true,
     } = body
 
     const projectId = `PRJ-${Date.now().toString().slice(-6)}`
+    // Fast Workflow: semua task dibuat di stage 1 — petugas bekerja paralel;
+    // project otomatis Selesai (stage 5) saat semua task completed.
     const activeStage = isFastTrack ? 4 : 1
     const ts = nowMs()
 
@@ -410,10 +414,10 @@ export async function POST(request: NextRequest) {
             (id, title, description, requesterUnit, location, executionTime,
              picName, picWhatsApp, activityTypes, customActivity, outputNeeds,
              customOutput, workerOutputs, workerCustomOutput, currentStage,
-             isFastTrack, isFastProduction,
+             isFastTrack, isFastProduction, isFastWorkflow,
              enableFotoEditor, enableTemplateEditor,
              managerId, documents, createdAt, updatedAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
       args: [
         projectId,
         title,
@@ -432,6 +436,7 @@ export async function POST(request: NextRequest) {
         isFastTrack ? 4 : 1, // currentStage
         isFastTrack ? 1 : 0,
         isFastProduction ? 1 : 0,
+        isFastWorkflow ? 1 : 0,
         enableFotoEditor ? 1 : 0,
         enableTemplateEditor ? 1 : 0,
         managerId,
@@ -605,6 +610,7 @@ export async function POST(request: NextRequest) {
       currentStage: isFastTrack ? 4 : 1,
       isFastTrack: isFastTrack || false,
       isFastProduction: isFastProduction || false,
+      isFastWorkflow: isFastWorkflow || false,
       enableFotoEditor: enableFotoEditor !== false,
       enableTemplateEditor: enableTemplateEditor !== false,
       managerId,

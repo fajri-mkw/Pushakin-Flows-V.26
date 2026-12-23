@@ -28,7 +28,7 @@ import { db } from './db'
 import { getLibsql, bind } from './libsql-client'
 
 // Increment this when adding new migrations
-const SCHEMA_VERSION = 14
+const SCHEMA_VERSION = 15
 
 let syncPerformed = false
 let syncPromise: Promise<boolean> | null = null
@@ -152,6 +152,8 @@ async function syncSqlite(): Promise<void> {
   await Promise.all([
     addSqliteColumnIfNotExists('projects', 'isFastTrack', 'BOOLEAN DEFAULT 0'),
     addSqliteColumnIfNotExists('projects', 'isFastProduction', 'BOOLEAN DEFAULT 0'),
+    // Version 15: Fast Workflow mode (tugas non-produksi — Protokoler, MC, dll)
+    addSqliteColumnIfNotExists('projects', 'isFastWorkflow', 'BOOLEAN DEFAULT 0'),
     addSqliteColumnIfNotExists('projects', 'enableFotoEditor', 'BOOLEAN DEFAULT 1'),
     addSqliteColumnIfNotExists('projects', 'enableTemplateEditor', 'BOOLEAN DEFAULT 1'),
     addSqliteColumnIfNotExists('projects', 'publicToken', 'TEXT'),
@@ -504,6 +506,7 @@ async function syncPostgres(): Promise<void> {
     // Projects table
     addPostgresColumnIfNotExists('projects', 'isFastTrack', 'BOOLEAN DEFAULT false'),
     addPostgresColumnIfNotExists('projects', 'isFastProduction', 'BOOLEAN DEFAULT false'),
+    addPostgresColumnIfNotExists('projects', 'isFastWorkflow', 'BOOLEAN DEFAULT false'),
     addPostgresColumnIfNotExists('projects', 'enableFotoEditor', 'BOOLEAN DEFAULT true'),
     addPostgresColumnIfNotExists('projects', 'enableTemplateEditor', 'BOOLEAN DEFAULT true'),
     addPostgresColumnIfNotExists('projects', 'publicToken', 'TEXT UNIQUE'),

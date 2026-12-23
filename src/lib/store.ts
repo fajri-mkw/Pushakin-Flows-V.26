@@ -115,6 +115,9 @@ export interface Project {
   currentStage: number
   isFastTrack: boolean
   isFastProduction: boolean
+  // Fast Workflow: tugas non-produksi (Protokoler, MC Acara, dll).
+  // Semua task di stage 1; project selesai otomatis saat semua task done.
+  isFastWorkflow: boolean
   // Fitur khusus Tahap 2 (Pasca Produksi) — ditentukan manager saat inisiasi.
   // Jika false, task untuk role tersebut tidak dibuat, dan dependency intra-stage
   // menyesuaikan (ETSM tidak perlu nunggu EFoto jika EFoto tidak ada).
@@ -544,6 +547,12 @@ export const FOLDER_ACCESS_DEFAULTS: Record<string, Record<number, { download: b
     2: { download: false, upload: true },
     3: { download: true, upload: true },
     4: { download: true, upload: false },
+  },
+  // EVIDENCES (Fast Workflow — tugas non-produksi): semua petugas yang
+  // ditugaskan bisa upload bukti ke subfoldernya sendiri di dalam folder
+  // EVIDENCES. Task Fast Workflow selalu stage 1, jadi cukup entri stage 1.
+  evidences: {
+    1: { download: true, upload: true },
   },
   // PUBLIC/UMUM & PRIVATE/RAHASIA (LEGACY — struktur lama):
   // Folder terpisah ini tidak lagi dibuat untuk proyek baru; pembagian
