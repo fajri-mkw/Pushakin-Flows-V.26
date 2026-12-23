@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { checkMaintenanceMode } from '@/lib/maintenance-check'
 import { sendTaskAssignmentNotification } from '@/lib/notification-service'
 import { withEdgeCache, invalidateCache } from '@/lib/edge-cache'
+import { formatTanggalIndonesia } from '@/lib/date-utils'
 import {
   getLibsql,
   toBool,
@@ -362,13 +363,21 @@ export async function POST(request: NextRequest) {
     const notifRecords: NotifRec[] = []
 
     // Active stage pending tasks → "Tugas baru dialokasikan"
+    // Fast Workflow: pesan disertai lokasi & waktu pelaksanaan agar petugas
+    // langsung tahu tempat/jam bertugas tanpa membuka detail tugas.
+    const fwNotifSuffix =
+      isFastWorkflow && (location || executionTime)
+        ? `${location ? ` — Lokasi: ${location}` : ''}` +
+          `${executionTime ? ` — Waktu: ${formatTanggalIndonesia(executionTime)}` : ''}`
+        : ''
+    const assignMsg = `Tugas baru dialokasikan untuk proyek ${title}${fwNotifSuffix}`
     for (const t of taskRecords.filter(
       (t) => t.stage === activeStage && t.status === 'pending',
     )) {
       notifRecords.push({
         id: genId(),
         userId: t.assignedTo,
-        message: `Tugas baru dialokasikan untuk proyek ${title}`,
+        message: assignMsg,
         projectId,
         targetView: 'project_detail',
         read: 0,
@@ -580,6 +589,8 @@ export async function POST(request: NextRequest) {
                 projectTitle: title,
                 managerName,
                 requesterUnit,
+                location: location || '',
+                executionTime: executionTime || '',
                 role: getRoleDisplayName(userRole),
               },
             )

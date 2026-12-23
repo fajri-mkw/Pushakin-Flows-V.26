@@ -15,7 +15,12 @@
 //
 // `STAGES` (previously imported from @/lib/store) is inlined below as a
 // plain constant so we don't drag zustand into the server bundle.
+//
+// @/lib/date-utils is safe to import here: it is a pure module (constants +
+// pure functions, zero imports of its own) — no Prisma, no zustand.
 // ============================================================================
+
+import { formatTanggalIndonesia } from '@/lib/date-utils'
 
 const STAGES: Record<number, string> = {
   0: 'Perencanaan',
@@ -260,9 +265,23 @@ export async function sendTaskNotification(
 export async function sendTaskAssignmentNotification(
   user: { email: string; whatsapp: string | null; notifWaEnabled: boolean; notifEmailEnabled: boolean; name: string },
   settings: NotifSettings,
-  info: { projectTitle: string; managerName: string; requesterUnit: string; role: string }
+  info: {
+    projectTitle: string
+    managerName: string
+    requesterUnit: string
+    role: string
+    // Lokasi & waktu pelaksanaan (opsional) — ditampilkan bila diisi manager.
+    // Terutama berguna untuk tugas Fast Workflow (Protokoler, MC, dll) agar
+    // petugas langsung tahu tempat/jam bertugas dari pesan notifikasi.
+    location?: string
+    executionTime?: string
+  }
 ): Promise<void> {
-  const message = `Halo ${user.name},\n\nAnda menerima tugas baru sebagai *${info.role}* untuk proyek:\n\n*${info.projectTitle}*\nUnit: ${info.requesterUnit}\nManager: ${info.managerName}\n\nSilakan cek aplikasi Pushakin Flows untuk detail selengkapnya.`
+  const lokasiLine = info.location ? `\nLokasi: ${info.location}` : ''
+  const waktuLine = info.executionTime
+    ? `\nWaktu: ${formatTanggalIndonesia(info.executionTime)}`
+    : ''
+  const message = `Halo ${user.name},\n\nAnda menerima tugas baru sebagai *${info.role}* untuk proyek:\n\n*${info.projectTitle}*\nUnit: ${info.requesterUnit}${lokasiLine}${waktuLine}\nManager: ${info.managerName}\n\nSilakan cek aplikasi Pushakin Flows untuk detail selengkapnya.`
   await sendTaskNotification(user, `Tugas Baru: ${info.projectTitle}`, message, settings)
 }
 

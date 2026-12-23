@@ -33,6 +33,7 @@ import {
 } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
+import { formatTanggalIndonesia } from '@/lib/date-utils'
 
 const OPSI_KEGIATAN = ['Peliputan', 'Pemberitaan', 'Live Streaming', 'Podcast', 'Desain', 'Lainnya']
 const OPSI_OUTPUT = ['Foto', 'Video', 'Audio', 'Text (article)', 'Foto (edited)', 'Streaming', 'Podcast', 'Desain', 'Template Sosial Media', 'Video Panjang', 'Video Pendek', 'Publish Web', 'Publish Sosmed', 'Review', 'Lainnya']
@@ -957,6 +958,9 @@ export function CreateProjectView() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               projectTitle: title,
+              // Prefix tanggal pada nama folder project (konsisten dengan mode
+              // produksi) — hanya jika manager mengisi waktu pelaksanaan.
+              executionTime: waktu,
               folderTypes: ['evidences'],
               assignedUsers: fwUsersData,
               folderUserAccess: fwFolderUserAccess,
@@ -1462,13 +1466,16 @@ export function CreateProjectView() {
                 //   description   = informasi tambahan logistik
                 //   activityTypes = jenis kebutuhan (Protokoler, MC, dll)
                 //   outputNeeds   = output/bukti yang diminta
+                //   unit/tempat/waktu/PIC = informasi kegiatan & PIC
+                //     (dipakai detail tugas, surat tugas, notifikasi, cek
+                //     konflik jadwal, dan prefix tanggal folder Drive)
                 title,
                 description: fwLogistik,
-                requesterUnit: 'Tugas Non-Produksi (Fast Workflow)',
-                location: '',
-                executionTime: '',
-                picName: '',
-                picWhatsApp: '',
+                requesterUnit: unit.trim() || 'Tugas Non-Produksi (Fast Workflow)',
+                location: tempat,
+                executionTime: waktu,
+                picName,
+                picWhatsApp,
                 activityTypes: [
                   ...fwKebutuhan.filter(k => k !== 'Lainnya'),
                   ...(fwKebutuhan.includes('Lainnya') && fwKebutuhanLainnya.trim() ? [fwKebutuhanLainnya.trim()] : []),
@@ -1525,13 +1532,18 @@ export function CreateProjectView() {
         // Note: Server already creates DB notifications for active stage tasks (stage 1 or stage 5 for FastTrack).
         // We only need to sync them to the Zustand store from the server response.
         const activeStage = isFastTrack ? 5 : 1
+        // Fast Workflow: sertakan lokasi & waktu dalam pesan notifikasi agar
+        // petugas langsung tahu tempat/jam bertugas tanpa membuka detail.
+        const fwNotifMsg = `Tugas baru dialokasikan untuk proyek ${title}`
+          + (isFastWorkflow && tempat ? ` — Lokasi: ${tempat}` : '')
+          + (isFastWorkflow && waktu ? ` — Waktu: ${formatTanggalIndonesia(waktu)}` : '')
         project.tasks
           .filter((t: { stage: number; status: string }) => t.stage === activeStage && t.status === 'pending')
           .forEach((t: { assignedTo: string }) => {
             addNotification({
               id: `server-${project.id}-${t.assignedTo}-${activeStage}`,
               userId: t.assignedTo,
-              message: `Tugas baru dialokasikan untuk proyek ${title}`,
+              message: fwNotifMsg,
               projectId: project.id,
               targetView: 'project_detail',
               read: false,
@@ -2490,8 +2502,9 @@ export function CreateProjectView() {
           </div>
           ) : (
           <div className="space-y-6">
-            {/* FAST WORKFLOW — formulir sederhana (4 isian sesuai permintaan):
-                judul, informasi tambahan logistik, jenis kebutuhan, output. */}
+            {/* FAST WORKFLOW — formulir sederhana:
+                judul, informasi kegiatan (unit/tempat/waktu/PIC), informasi
+                tambahan logistik, jenis kebutuhan, output. */}
             <div>
               <Label htmlFor="fw-title">Judul Tugas</Label>
               <Input
@@ -2504,6 +2517,77 @@ export function CreateProjectView() {
               />
             </div>
 
+            {/* Informasi Kegiatan & PIC — field terpisah (unit pemohon,
+                tempat/lokasi, waktu pelaksanaan, PIC kegiatan). Data ini
+                ditampilkan di detail tugas, surat tugas, laporan, notifikasi
+                petugas, serta dipakai untuk cek konflik jadwal dan prefix
+                tanggal pada nama folder Drive. Field opsional — Fast Workflow
+                tetap cepat; detail lain bisa ditulis di logistik di bawah. */}
+            <div className="border-t border-stone-100 pt-5">
+              <h3 className="text-xs font-bold text-stone-400 uppercase tracking-wider mb-4">
+                Informasi Kegiatan & PIC
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="md:col-span-2">
+                  <Label htmlFor="fw-unit">Unit Pemohon</Label>
+                  <Input
+                    id="fw-unit"
+                    value={unit}
+                    onChange={e => setUnit(e.target.value)}
+                    placeholder="cth: Sekretariat / Bagian Umum (opsional)"
+                    className="mt-1"
+                  />
+                  <p className="text-[10px] text-stone-400 mt-1">
+                    Kosongkan untuk memakai default "Tugas Non-Produksi (Fast Workflow)".
+                  </p>
+                </div>
+                <div>
+                  <Label htmlFor="fw-tempat">Tempat / Lokasi</Label>
+                  <Input
+                    id="fw-tempat"
+                    value={tempat}
+                    onChange={e => setTempat(e.target.value)}
+                    placeholder="cth: Lapangan Upacara / Gedung X lantai 2"
+                    className="mt-1"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="fw-waktu">Waktu Pelaksanaan</Label>
+                  <Input
+                    id="fw-waktu"
+                    type="datetime-local"
+                    value={waktu}
+                    onChange={e => setWaktu(e.target.value)}
+                    className="mt-1"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="fw-picName">Nama PIC</Label>
+                  <Input
+                    id="fw-picName"
+                    value={picName}
+                    onChange={e => setPicName(e.target.value)}
+                    placeholder="cth: Budi Santoso"
+                    className="mt-1"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="fw-picWhatsApp">No. WhatsApp PIC</Label>
+                  <Input
+                    id="fw-picWhatsApp"
+                    value={picWhatsApp}
+                    onChange={e => setPicWhatsApp(e.target.value)}
+                    placeholder="cth: 08xxxxxxxxxx"
+                    className="mt-1"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] text-stone-400 mt-2">
+                Waktu pelaksanaan dipakai untuk cek konflik jadwal petugas
+                (±3 jam) dan prefix tanggal pada nama folder Drive.
+              </p>
+            </div>
+
             <div>
               <Label htmlFor="fw-logistik">Informasi Tambahan Logistik</Label>
               <Textarea
@@ -2511,11 +2595,12 @@ export function CreateProjectView() {
                 rows={4}
                 value={fwLogistik}
                 onChange={e => setFwLogistik(e.target.value)}
-                placeholder="cth: Lokasi Gedung X lantai 2; kumpul 07.30 di lobby; dresscode batik; perlengkapan sound system dikordinasikan dengan tim teknis; kontak PIC: 08xx."
+                placeholder="cth: Kumpul 07.30 di lobby; dresscode batik; perlengkapan sound system dikordinasikan dengan tim teknis; jalur masuk lewat pintu belakang."
                 className="mt-1"
               />
               <p className="text-[10px] text-stone-400 mt-1">
-                Tempat, waktu, dresscode, perlengkapan, dan instruksi logistik lainnya untuk petugas yang bertugas.
+                Dresscode, titik kumpul, perlengkapan, dan instruksi logistik lainnya —
+                tempat &amp; waktu pelaksanaan diisikan di field terpisah di atas.
               </p>
             </div>
 

@@ -45,21 +45,28 @@ function generateSuratTugasPdfContent(data: {
 
   // Format dates
   const formatDate = (dateStr: string) => {
+    if (!dateStr) return ''
     try {
       const date = new Date(dateStr)
+      if (isNaN(date.getTime())) return ''
       return date.toLocaleDateString('id-ID', {
         day: 'numeric',
         month: 'long',
         year: 'numeric'
       })
     } catch {
-      return dateStr
+      return ''
     }
   }
 
   const formatDateTime = (dateStr: string) => {
+    // Guard: string kosong/invalid → kembalikan '' agar template menampilkan '-'
+    // (sebelumnya "Invalid Date" muncul untuk project Fast Workflow lama yang
+    // executionTime-nya kosong).
+    if (!dateStr) return ''
     try {
       const date = new Date(dateStr)
+      if (isNaN(date.getTime())) return ''
       return date.toLocaleDateString('id-ID', {
         weekday: 'long',
         day: 'numeric',
@@ -69,7 +76,7 @@ function generateSuratTugasPdfContent(data: {
         minute: '2-digit'
       })
     } catch {
-      return dateStr
+      return ''
     }
   }
 
