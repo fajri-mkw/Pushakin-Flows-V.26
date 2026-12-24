@@ -703,10 +703,16 @@ export function ReportsView() {
         const mgrY = yPosition + 5
         pdf.setFont('helvetica', 'bold')
         pdf.setFontSize(8)
-        pdf.text('Tahap 0 (Pra-produksi)', margin + 5, mgrY)
+        if (project.isFastWorkflow) {
+          // Fast Workflow: tanpa label tahapan & keterangan peran — cukup
+          // "Inisiasi Tugas" (nama inisiator dicetak di baris bawah).
+          pdf.text('Inisiasi Tugas', margin + 5, mgrY)
+        } else {
+          pdf.text('Tahap 0 (Pra-produksi)', margin + 5, mgrY)
 
-        pdf.setFontSize(9)
-        pdf.text(mgrEntryAllPdf.manager.role, margin + 42, mgrY)
+          pdf.setFontSize(9)
+          pdf.text(mgrEntryAllPdf.manager.role, margin + 42, mgrY)
+        }
 
         pdf.setTextColor(34, 197, 94)
         pdf.setFontSize(7)
@@ -759,10 +765,18 @@ export function ReportsView() {
 
         pdf.setFont('helvetica', 'bold')
         pdf.setFontSize(8)
-        pdf.text(`Tahap ${task.stage}`, margin + 5, taskY)
+        if (project.isFastWorkflow) {
+          // Fast Workflow: label "Tahap 1" diganti NAMA KEGIATAN (judul
+          // proyek). Keterangan peran petugas TIDAK dicetak — petugas tampil
+          // hanya dengan nama (baris "Dikerjakan oleh" di bawah).
+          const titleLine = String(pdf.splitTextToSize(project.title || 'Tugas', contentWidth - 20)[0] || project.title || 'Tugas')
+          pdf.text(titleLine, margin + 5, taskY)
+        } else {
+          pdf.text(`Tahap ${task.stage}`, margin + 5, taskY)
 
-        pdf.setFontSize(9)
-        pdf.text(task.role, margin + 25, taskY)
+          pdf.setFontSize(9)
+          pdf.text(task.role, margin + 25, taskY)
+        }
 
         pdf.setTextColor(34, 197, 94)
         pdf.setFontSize(7)
@@ -777,7 +791,7 @@ export function ReportsView() {
         if (links.length > 0) {
           pdf.setFontSize(7)
           pdf.setFont('helvetica', 'bold')
-          pdf.text('Hasil Produksi:', margin + 5, taskY + 11)
+          pdf.text(project.isFastWorkflow ? 'Link Evidences:' : 'Hasil Produksi:', margin + 5, taskY + 11)
           pdf.setFont('helvetica', 'normal')
 
           links.forEach((link, idx) => {
@@ -1021,14 +1035,18 @@ export function ReportsView() {
         
         const mgrY = yPosition + 5
         
-        // Tahap badge
+        // Tahap badge — Fast Workflow: tanpa label tahapan & keterangan peran
         pdf.setFont('helvetica', 'bold')
         pdf.setFontSize(8)
-        pdf.text('Tahap 0 (Pra-produksi)', margin + 5, mgrY)
-        
-        // Role
-        pdf.setFontSize(10)
-        pdf.text(mgrEntryPdf.manager.role, margin + 42, mgrY)
+        if (report.isFastWorkflow) {
+          pdf.text('Inisiasi Tugas', margin + 5, mgrY)
+        } else {
+          pdf.text('Tahap 0 (Pra-produksi)', margin + 5, mgrY)
+
+          // Role
+          pdf.setFontSize(10)
+          pdf.text(mgrEntryPdf.manager.role, margin + 42, mgrY)
+        }
         
         // Status
         pdf.setTextColor(34, 197, 94)
@@ -1083,14 +1101,20 @@ export function ReportsView() {
         
         const taskY = yPosition + 5
         
-        // Tahap badge
+        // Tahap badge — Fast Workflow: nama kegiatan menggantikan "Tahap 1"
+        // dan keterangan peran petugas tidak dicetak (hanya nama petugas).
         pdf.setFont('helvetica', 'bold')
         pdf.setFontSize(8)
-        pdf.text(`Tahap ${task.stage}`, margin + 5, taskY)
-        
-        // Role
-        pdf.setFontSize(10)
-        pdf.text(task.role, margin + 25, taskY)
+        if (report.isFastWorkflow) {
+          const titleLine = String(pdf.splitTextToSize(report.title || 'Tugas', contentWidth - 20)[0] || report.title || 'Tugas')
+          pdf.text(titleLine, margin + 5, taskY)
+        } else {
+          pdf.text(`Tahap ${task.stage}`, margin + 5, taskY)
+
+          // Role
+          pdf.setFontSize(10)
+          pdf.text(task.role, margin + 25, taskY)
+        }
         
         // Status
         pdf.setTextColor(34, 197, 94)
@@ -1107,7 +1131,7 @@ export function ReportsView() {
         if (links.length > 0) {
           pdf.setFontSize(8)
           pdf.setFont('helvetica', 'bold')
-          pdf.text('Link Hasil Produksi:', margin + 5, taskY + 12)
+          pdf.text(report.isFastWorkflow ? 'Link Evidences:' : 'Link Hasil Produksi:', margin + 5, taskY + 12)
           pdf.setFont('helvetica', 'normal')
           
           links.forEach((link, idx) => {
@@ -1299,9 +1323,11 @@ export function ReportsView() {
                       <div className="flex justify-between items-start mb-2">
                         <div className="flex items-center gap-3">
                           <Badge variant="outline" className="bg-emerald-200 text-emerald-800 font-bold">
-                            Tahap 0 (Pra-produksi)
+                            {selectedReport.isFastWorkflow ? 'Inisiasi Tugas' : 'Tahap 0 (Pra-produksi)'}
                           </Badge>
-                          <span className="font-bold text-stone-800">{getRoleDisplayName(mgr.manager.role)}</span>
+                          {!selectedReport.isFastWorkflow && (
+                            <span className="font-bold text-stone-800">{getRoleDisplayName(mgr.manager.role)}</span>
+                          )}
                           {mgr.docs.length > 0 && (
                             <Badge variant="outline" className="bg-emerald-100 text-emerald-700 text-[10px]">
                               {mgr.docs.length} dokumen arsip
@@ -1360,11 +1386,22 @@ export function ReportsView() {
                       className="bg-stone-50 border border-stone-200 rounded-xl p-4"
                     >
                       <div className="flex justify-between items-start mb-2">
-                        <div className="flex items-center gap-3">
-                          <Badge variant="outline" className="bg-stone-200 text-stone-600 font-bold">
-                            Tahap {task.stage}
-                          </Badge>
-                          <span className="font-bold text-stone-800">{getRoleDisplayName(task.role)}</span>
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          {selectedReport.isFastWorkflow ? (
+                            // Fast Workflow: badge menampilkan NAMA KEGIATAN
+                            // (judul proyek) menggantikan "Tahap 1" — tanpa
+                            // keterangan peran petugas.
+                            <span className="inline-flex items-center rounded-lg bg-stone-200 text-stone-600 font-bold px-2.5 py-0.5 text-[10px] sm:text-xs max-w-full sm:max-w-[320px] break-words text-left leading-snug">
+                              {selectedReport.title}
+                            </span>
+                          ) : (
+                            <>
+                              <Badge variant="outline" className="bg-stone-200 text-stone-600 font-bold">
+                                Tahap {task.stage}
+                              </Badge>
+                              <span className="font-bold text-stone-800">{getRoleDisplayName(task.role)}</span>
+                            </>
+                          )}
                           {isPublisher && links.length > 0 && (
                             <Badge variant="outline" className="bg-green-50 text-green-700 text-[10px]">
                               {links.length} link produksi
@@ -1383,7 +1420,9 @@ export function ReportsView() {
                       
                       <div className="bg-white p-3 rounded-lg border border-stone-200 text-sm">
                         <strong className="block text-xs uppercase tracking-wider text-stone-400 mb-2">
-                          {links.length > 0 ? 'Link Hasil Produksi:' : 'Catatan:'}
+                          {links.length > 0
+                            ? (selectedReport.isFastWorkflow ? 'Link Evidences:' : 'Link Hasil Produksi:')
+                            : 'Catatan:'}
                         </strong>
                         
                         {links.length > 0 ? (
