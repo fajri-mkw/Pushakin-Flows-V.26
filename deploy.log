@@ -1,43 +1,34 @@
-Deploy log — Pushakin Flows (Cloudflare Workers)
+=== DEPLOY PUSHAKIN FLOWS — Cloudflare Workers (OpenNext) ===
+Waktu: Wed Dec 23 2026 (via bun run deploy:cf)
+Worker URL: https://app.pushakin-flows.workers.dev
+Version ID: 38ba4f16-8354-4d94-baa7-e6b0561e971c
+Status: SUCCESS — Worker Startup Time: 12 ms
 
-Terakhir: 2026-12-23 (Asia/Makassar)
-PRODUCTION: https://app.pushakin-flows.workers.dev
-Version: 5ee78fde-32cf-4324-991c-767a1b7ffbf2
-Commit: ff26c2c feat(fast-workflow): informasi tempat, waktu, unit pemohon & PIC pada form Fast Workflow
-Deploy sebelumnya: 68654d65-0fbc-4c91-8dc4-41ba5c63c75e (mode Fast Workflow live)
+Bindings:
+  env.DB       → pushakin-db (D1 Database)
+  env.ASSETS   → Assets (199 files, 1 baru di-upload: /BUILD_ID)
+  env.NEXT_PUBLIC_APP_NAME → "Pushakin Flows"
 
-Update ini (informasi tempat dll pada mode Fast Workflow):
-- Form Fast Workflow kini punya section "Informasi Kegiatan & PIC":
-  Unit Pemohon, Tempat/Lokasi, Waktu Pelaksanaan (datetime-local),
-  Nama PIC, No. WhatsApp PIC — layout 2 kolom sama seperti mode produksi
-- Field opsional (Fast Workflow tetap cepat); requesterUnit kosong tetap
-  memakai default "Tugas Non-Produksi (Fast Workflow)"
-- Nilai tersimpan di kolom projects yang sudah ada (location,
-  executionTime, picName, picWhatsApp, requesterUnit) — TANPA migrasi D1
-- Data mengalir otomatis ke: detail proyek (kartu Tempat/Pelaksanaan/PIC),
-  kartu dashboard (lokasi + waktu), edit dialog, surat tugas PDF,
-  laporan PDF (user-reports), dan salin-info
-- Waktu pelaksanaan FW ikut dipakai: cek konflik jadwal petugas (±3 jam)
-  dan prefix tanggal nama folder Drive (buildProjectFolderName) — sama
-  seperti mode produksi
-- Notifikasi in-app + WA/email untuk task FW menyertakan "— Lokasi: …"
-  dan "— Waktu: …" (format Indonesia via formatTanggalIndonesia) agar
-  petugas langsung tahu tempat/jam bertugas
-- notification-service.ts: import date-utils murni (tanpa Prisma/zustand)
-  — aman untuk cold-start Worker
-- Fix kecil: PDF surat tugas tidak lagi menampilkan "Invalid Date" saat
-  executionTime kosong (guard isNaN pada formatDate/formatDateTime)
+Total Upload: 27334.00 KiB / gzip: 2933.88 KiB
 
-E2E diverifikasi di dev lalu dibersihkan (seed 15 user demo):
-- Login Manager → form Tugas Baru → toggle Fast Workflow → 5 field baru
-  render & menerima input (fw-unit/fw-tempat/fw-waktu/fw-picName/fw-picWhatsApp)
-- POST /api/projects isFastWorkflow + info lengkap → HTTP 200; DB row
-  menyimpan requesterUnit/location/executionTime/picName/picWhatsApp
-- Notifikasi in-app: "… — Lokasi: Aula Utama Lantai 2 — Waktu: Selasa,
-  30 Juni 2026 08.30"
-- Detail proyek menampilkan TEMPAT/LOKASI, PELAKSANAAN, NAMA PIC,
-  WHATSAPP PIC, Pemohon; kartu dashboard menampilkan lokasi + waktu
-- PDF surat tugas berisi Lokasi/Waktu/PIC/Unit tanpa "Invalid Date"
-- Test project + surat + notifikasi dihapus setelah verifikasi
-- tsc --noEmit bersih (0 error); browser console 0 error
-- Verifikasi bundle live: chunk 1827 memuat fw-tempat/fw-waktu/fw-picWhatsApp
+Live pada versi ini:
+- Laporan kegiatan PDF khusus Fast Workflow (commit 5c7fda1):
+  * Keterangan peran petugas DIHAPUS — hanya nama petugas yang muncul
+    (tidak lagi "Photographer, Videographer, Content Creator, dan Audio",
+    juga tanpa role Reporter/Editor/dll pada kartu petugas)
+  * Label "Tahap 1" diganti NAMA KEGIATAN/JUDUL PROYEK pada badge
+    kartu petugas (PDF export-all, PDF single report, preview UI detail)
+  * "Tahap 0 (Pra-produksi)" diganti "Inisiasi Tugas" untuk kartu manager
+  * "Link Hasil Produksi" diganti "Link Evidences" pada PDF & preview detail
+  * Halaman judul PDF user: baris "Peran:" hanya dicetak bila export
+    memuat minimal satu proyek produksi biasa (bukan Fast Workflow)
+  * Nama file PDF user tanpa keterangan peran bila semua proyek Fast Workflow
+- Mode lain (Fast Track, Fast Production, workflow normal) TIDAK berubah.
+
+Sebelumnya live (tetap berlaku):
+- Informasi tempat, waktu pelaksanaan, unit pemohon & PIC pada Fast Workflow (v-5ee78fde)
+- Fix validasi output per petugas yang memblokir submit Fast Workflow (v-41a00b7d)
+- Mode keempat Fast Workflow — tugas non-produksi: Protokoler, MC Acara, dll (v-68654d65)
+
+Catatan build: dev server dihentikan sementara saat build (OOM/SIGKILL bila
+jalan bersamaan — RAM 4GB). Dev server dinyalakan kembali setelah deploy sukses.
